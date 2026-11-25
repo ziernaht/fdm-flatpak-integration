@@ -16,7 +16,7 @@ Platform: **Bazzite, x86_64**
 FDM Flatpak: `org.freedownloadmanager.Manager` **6.36.0.7128**  
 Firefox Flatpak: `org.mozilla.firefox` **161.0**  
 Official FDM Firefox extension: **3.3.13**  
-Host proxy: **xdg-native-messaging-proxy**
+Host proxy: **xdg-native-messaging-proxy 0.1.0-1.fc44** (Fedora 44 RPM)
 
 ## Runtime results
 
