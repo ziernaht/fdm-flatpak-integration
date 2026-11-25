@@ -170,7 +170,7 @@ if [ "$mode" = apply ]; then
 fi
 
 install_one() {
-  target=$1 source=$2
+  target=$1 source=$2 executable=${3-no}
   if [ "$mode" = uninstall ]; then
     if [ -f "$target" ] && cmp -s "$source" "$target"; then rm -f "$target"; fi
     return
@@ -186,11 +186,17 @@ install_one() {
     fi
     cp "$source" "$target"
   fi
+  # ZIP extraction tools do not always preserve executable bits. Restore the
+  # required bit on generated launchers, including identical files from an
+  # earlier install whose mode was lost.
+  if [ "$executable" = yes ] && [ -f "$target" ]; then
+    chmod +x "$target"
+  fi
 }
 
-install_one "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh"
+install_one "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh" yes
 install_one "$manifest" "$tmpdir/manifest"
-install_one "$helper" "$root/link-handler/fdm-add"
+install_one "$helper" "$root/link-handler/fdm-add" yes
 install_one "$desktop" "$tmpdir/desktop"
 
 if [ "$mode" = uninstall ]; then
