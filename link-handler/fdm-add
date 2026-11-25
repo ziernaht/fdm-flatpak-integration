@@ -1,5 +1,5 @@
 #!/bin/sh
-# Forward a validated link to the FDM Flatpak GUI as one argument.
+# Forward a link (fdm-add:<url> or plain <url>) to Free Download Manager (single instance)
 url="${1#fdm-add:}"
 case "$url" in
   *[[:space:][:cntrl:]]*) reason="whitespace or control characters" ;;
