@@ -1,15 +1,36 @@
-# Static audit
+# Audit summary
 
-- Wrapper delegates to `flatpak run --command=/app/extra/opt/freedownloadmanager/wenativehost org.freedownloadmanager.Manager` and forwards arguments unchanged.
-- FDM Flatpak `6.36.0.7128` was installed; target `wenativehost` was confirmed present and executable inside the Flatpak.
-- The inspected Firefox Flatpak `org.mozilla.firefox` 161.0 has official extension `fdm_ffext2@freedownloadmanager.org` 3.3.13 installed and active.
-- Host `xdg-native-messaging-proxy` runs as D-Bus service `org.freedesktop.NativeMessagingProxy`; Firefox has D-Bus `talk` permission. Logs show `GetManifest` and `Start` for the FDM host, and direct D-Bus `GetManifest` returns the expected manifest.
-- Firefox cannot directly read the host manifest or wrapper from its sandbox; direct filesystem access is unnecessary when the proxy path works.
-- Tests check shell syntax, rendered JSON and exact reference snapshots, desktop validation, dry-run, and install/uninstall in temporary HOME directories.
-- Manifest restricts the caller to `fdm_ffext2@freedownloadmanager.org` and declares stdio transport.
-- `fdm-add` rejects unsupported schemes and whitespace/control characters, and quotes the URL as one GUI argument.
-- Reference snapshots use a neutral example home path instead of the original machine-specific account path.
+## Static integration audit
 
-## Limitations
+- The native-host wrapper starts FDM's bundled `wenativehost` through Flatpak and forwards arguments unchanged.
+- Firefox Flatpak uses the host-side `xdg-native-messaging-proxy` D-Bus service to resolve the manifest and launch the wrapper.
+- The manifest restricts the caller to the official extension ID `fdm_ffext2@freedownloadmanager.org`.
+- The `fdm-add` URI handler is separate from Firefox interception. It allows HTTP, HTTPS, FTP, and magnet schemes and rejects whitespace/control characters.
+- Automated tests cover installer safety, rendered JSON/desktop files, dry-run, conflicts, symlinks, and install/uninstall in temporary home directories. They do not exercise the proprietary FDM download engine.
 
-No end-to-end download, POST, duplicate, reconnect/retry, or close/reopen test was performed. No valid URI was passed to the helper during tests. The proxy logs confirm manifest lookup and host start, not a successful download. The Flatpak-internal host path may change with upstream packaging and should be rechecked when packaging changes. Sanitized baseline snapshots are preserved in `reference/original/`.
+## Tested reference environment
+
+- Bazzite, x86_64
+- FDM Flatpak `org.freedownloadmanager.Manager` 6.36.0.7128
+- Firefox Flatpak `org.mozilla.firefox` 161.0
+- Official FDM Firefox extension 3.3.13
+- Host-side `xdg-native-messaging-proxy`
+
+## Runtime summary (2026-11-25)
+
+| Test | Result |
+|---|---|
+| Native host lookup/launch | Passed |
+| Direct GET attachment | Passed |
+| Duplicate same-URL click | Passed; FDM detected and aborted the duplicate after its choice prompt timed out |
+| FDM restart while Firefox remained open | Passed; a subsequent GET completed in the restarted FDM process |
+| POST form download | Completed with caveats; POST body reconstruction and segmented retry defects observed |
+| Raw JSON/multipart POST | Not validated; source inspection shows only `requestBody.formData` is handled |
+
+**Known issue:** the official extension reconstructs URL-encoded POST data with extra leading/trailing ampersands; FDM also attempts a second POST with a `Range` header for segmented downloading. The test server correctly ignored Range on POST (RFC 9110 §14.2), returned HTTP 200, and FDM discarded the redundant segment while the first segment completed. Do not rely on intercepted POST submissions where replaying a request could have side effects. Exclude those sites from interception and let Firefox download directly.
+
+See [the detailed runtime report](docs/runtime-verification.md) for request bodies, FDM log evidence, the HTTP standards reference, and the recommended workaround.
+
+## Preservation
+
+The four installed integration files were hash-checked after the tests and matched the captured pre-test hashes. No project source file or installed integration file was modified during runtime testing. All test fixtures were served from loopback.
