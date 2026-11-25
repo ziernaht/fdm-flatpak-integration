@@ -8,7 +8,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for script in "$root/install.sh" "$root/native-host/fdm-native-host-wrapper.sh" "$root/link-handler/fdm-add" "$root/tests/test.sh"; do
+for script in sh "$root/install.sh" "$root/native-host/fdm-native-host-wrapper.sh" "$root/link-handler/fdm-add" "$root/tests/test.sh"; do
   sh -n "$script"
 done
 cmp "$root/native-host/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
@@ -26,9 +26,9 @@ chmod +x "$tmp/bin/flatpak"
 
 home="$tmp/home"
 mkdir -p "$home"
-HOME="$home" "$root/install.sh" > "$tmp/initial-plan"
+HOME="$home" sh "$root/install.sh" > "$tmp/initial-plan"
 test ! -e "$home/fdm-native-host-wrapper.sh"
-HOME="$home" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply > "$tmp/apply"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply > "$tmp/apply"
 
 manifest="$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
 desktop="$home/.local/share/applications/fdm-add.desktop"
@@ -59,6 +59,30 @@ for actual, snapshot in [
 PY
 test -x "$home/fdm-native-host-wrapper.sh"
 test -x "$home/.local/bin/fdm-add"
+
+# Simulate a ZIP extractor that dropped source executable bits. The installer
+# must still create working launchers from those non-executable source files.
+stripped_root="$tmp/stripped-project"
+mkdir -p "$stripped_root/native-host" "$stripped_root/link-handler"
+cp "$root/install.sh" "$stripped_root/install.sh"
+cp "$root/native-host/fdm-native-host-wrapper.sh" "$stripped_root/native-host/fdm-native-host-wrapper.sh"
+cp "$root/native-host/org.freedownloadmanager.fdm5.cnh.json.in" "$stripped_root/native-host/org.freedownloadmanager.fdm5.cnh.json.in"
+cp "$root/link-handler/fdm-add" "$stripped_root/link-handler/fdm-add"
+cp "$root/link-handler/fdm-add.desktop.in" "$stripped_root/link-handler/fdm-add.desktop.in"
+chmod a-x "$stripped_root/native-host/fdm-native-host-wrapper.sh" "$stripped_root/link-handler/fdm-add"
+stripped_home="$tmp/stripped-home"
+mkdir -p "$stripped_home"
+HOME="$stripped_home" PATH="$tmp/bin:$PATH" sh "$stripped_root/install.sh" --apply >/dev/null
+test -x "$stripped_home/fdm-native-host-wrapper.sh"
+test -x "$stripped_home/.local/bin/fdm-add"
+
+# Re-applying also repairs the mode if an identical installed launcher lost
+# its executable bit after the first installation.
+chmod a-x "$stripped_home/fdm-native-host-wrapper.sh" "$stripped_home/.local/bin/fdm-add"
+HOME="$stripped_home" PATH="$tmp/bin:$PATH" sh "$stripped_root/install.sh" --apply >/dev/null
+test -x "$stripped_home/fdm-native-host-wrapper.sh"
+test -x "$stripped_home/.local/bin/fdm-add"
+
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$desktop"
 else
@@ -67,16 +91,16 @@ fi
 
 # Default dry-run against a fully populated simulated HOME must skip all files.
 before=$(find "$home" -type f -exec sha256sum {} \; | sort)
-HOME="$home" "$root/install.sh" > "$tmp/populated-dry-run"
+HOME="$home" sh "$root/install.sh" > "$tmp/populated-dry-run"
 test "$(grep -c '^identical, skip:' "$tmp/populated-dry-run")" -eq 4
 after=$(find "$home" -type f -exec sha256sum {} \; | sort)
 test "$before" = "$after"
 
 # Repeated apply skips identical destinations; a changed file blocks the full install.
-HOME="$home" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply > "$tmp/repeat"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply > "$tmp/repeat"
 test "$(grep -c '^identical, skip:' "$tmp/repeat")" -eq 4
 printf changed > "$home/.local/bin/fdm-add"
-if HOME="$home" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply > "$tmp/collision.out" 2> "$tmp/collision.err"; then
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply > "$tmp/collision.out" 2> "$tmp/collision.err"; then
   echo 'installer overwrote a differing file' >&2
   exit 1
 fi
@@ -87,7 +111,7 @@ test -f "$home/fdm-native-host-wrapper.sh"
 collision_home="$tmp/preflight-home"
 mkdir -p "$collision_home/.local/share/applications"
 printf user-owned > "$collision_home/.local/share/applications/fdm-add.desktop"
-if HOME="$collision_home" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply >/dev/null 2>&1; then
+if HOME="$collision_home" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply >/dev/null 2>&1; then
   echo 'installer did not preflight all destinations' >&2
   exit 1
 fi
@@ -107,7 +131,7 @@ for which in target parent; do
   else
     ln -s "$tmp" "$linkhome/.mozilla"
   fi
-  if HOME="$linkhome" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply > /dev/null 2>&1; then
+  if HOME="$linkhome" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply > /dev/null 2>&1; then
     echo "installer accepted symlink $which" >&2
     exit 1
   fi
@@ -158,7 +182,7 @@ cases = [
 ]
 for name, home, expected in cases:
     os.makedirs(home, exist_ok=True)
-    subprocess.run([os.path.join(root, "install.sh"), "--apply"], env={**os.environ, "HOME": home, "PATH": fakebin + ":" + os.environ["PATH"]}, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["sh", os.path.join(root, "install.sh"), "--apply"], env={**os.environ, "HOME": home, "PATH": fakebin + ":" + os.environ["PATH"]}, check=True, stdout=subprocess.DEVNULL)
     desktop = os.path.join(home, ".local/share/applications/fdm-add.desktop")
     line = next(line for line in open(desktop, encoding="utf-8") if line.startswith("Exec=" )).rstrip("\n")
     if name == "standard":
@@ -184,9 +208,9 @@ PY
 # Uninstall removes generated files, but retains edited user files.
 unhome="$tmp/uninstall-home"
 mkdir -p "$unhome"
-HOME="$unhome" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply >/dev/null
+HOME="$unhome" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply >/dev/null
 printf user-edit > "$unhome/.local/bin/fdm-add"
-HOME="$unhome" "$root/install.sh" --uninstall > "$tmp/uninstall"
+HOME="$unhome" sh "$root/install.sh" --uninstall > "$tmp/uninstall"
 test ! -e "$unhome/fdm-native-host-wrapper.sh"
 test ! -e "$unhome/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
 test ! -e "$unhome/.local/share/applications/fdm-add.desktop"
@@ -194,7 +218,7 @@ test "$(cat "$unhome/.local/bin/fdm-add")" = user-edit
 
 bad_home="$tmp/home
 with newline"
-if HOME="$bad_home" "$root/install.sh" > /dev/null 2>&1; then
+if HOME="$bad_home" sh "$root/install.sh" > /dev/null 2>&1; then
   echo 'installer accepted unsupported HOME characters' >&2
   exit 1
 fi
