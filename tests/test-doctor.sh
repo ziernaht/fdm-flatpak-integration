@@ -22,7 +22,7 @@ case "$1" in
     exit 0 ;;
   override)
     # The effective view includes a system-scope grant; the user-only view is empty.
-    if [ "$1" = --user ]; then
+    if [ "$2" = --user ]; then
       printf '[Session Bus Policy]\n'
     elif [ "${FAKE_NO_PERMISSION:-}" != 1 ]; then
       printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=talk\n'

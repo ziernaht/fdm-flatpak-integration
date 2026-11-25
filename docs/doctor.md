@@ -19,7 +19,7 @@ if any check fails. Warnings do not change the exit status.
 | Firefox D-Bus permission | The effective Flatpak override does not allow `org.freedesktop.NativeMessagingProxy=talk` (the grant may be user- or system-scoped) |
 | Host proxy package | `xdg-native-messaging-proxy` is not installed (checked with `rpm` or `dpkg`) |
 | Manifest | The file is missing, is not valid JSON, or does not list the FDM extension ID |
-| Wrapper | The path in the manifest does not exist or is not executable |
+| Wrapper | The path in the manifest is not an executable regular file |
 
 These checks only warn, because the result can be wrong on some setups:
 
