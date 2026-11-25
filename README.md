@@ -18,7 +18,7 @@ This project installs the small FDM-specific bridge that connects those existing
 3. The proxy starts the FDM wrapper installed by this project.
 4. The wrapper starts the native-messaging program included with the FDM Flatpak.
 
-**The FDM integration installer does not** install FDM, Firefox, the Firefox extension, or the host proxy. It writes only to your home folder and does not require administrator access. The separate proxy setup above installs a host package and adds a user-scoped D-Bus permission for Firefox.
+The installer adds only the FDM-specific bridge files in your home folder. It does not install FDM, Firefox, the Firefox extension, or the host proxy.
 
 ## Before you install
 
@@ -28,7 +28,6 @@ You need all of the following:
 - FDM installed as the Flatpak **org.freedownloadmanager.Manager**.
 - Firefox **157 or newer**, installed as the Flatpak **org.mozilla.firefox**.
 - The official [FDM extension for Firefox](https://addons.mozilla.org/firefox/addon/free-download-manager-addon/), installed and enabled.
-- The host-side **xdg-native-messaging-proxy**, installed and configured as described below so Firefox can reach the **org.freedesktop.NativeMessagingProxy** D-Bus service.
 
 You can check that FDM and Firefox are installed by opening a terminal and running:
 
@@ -38,9 +37,6 @@ flatpak info org.mozilla.firefox
 ~~~
 
 Each command should show information about the app. If either says the application is not installed, install it through your software centre or Flatpak before continuing.
-
-**Not sure whether the proxy is installed?** Complete the one-time setup in [Set up the host proxy](#set-up-the-host-proxy) before continuing.
-
 
 ## Set up the host proxy
 
@@ -122,13 +118,7 @@ This requires Firefox **157 or newer**.
 
 Do not change the similarly named `native-messaging` preference; the setting above specifically enables the **native-messaging-proxy** backend.
 
-### 4. Continue with the FDM integration
-
-The proxy is now configured for Firefox. The package registers a D-Bus-activated user service: it starts automatically when Firefox first contacts it. You do **not** need to enable or start it manually with `systemctl --user`.
-
-Continue with the [FDM integration installation](#install) below. This project's installer adds the FDM-specific manifest and wrapper that the proxy needs to find.
-
-For reference, Mozilla documents the Firefox-side behaviour in its [native-messaging proxy notes](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html), and the proxy project documents its [architecture and security considerations](https://github.com/flatpak/xdg-native-messaging-proxy#readme).
+The proxy is D-Bus-activated and starts on demand when Firefox first contacts it. You do not need to enable or start it manually with `systemctl --user`. Mozilla documents the Firefox-side behaviour in its [native-messaging proxy notes](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html), and the proxy project documents its [architecture and security considerations](https://github.com/flatpak/xdg-native-messaging-proxy#readme).
 
 ## Install
 
@@ -136,9 +126,11 @@ The easiest download method is the ZIP file. You do not need Git.
 
 ### 1. Download and open the project folder
 
+> **Repository access:** This repository is currently private. Only GitHub accounts with access can download the ZIP or clone it. To share the project with others, invite them or change the repository visibility to public in GitHub Settings.
+
 1. On the GitHub repository page, select **Code → Download ZIP**.
 2. Extract the ZIP file.
-3. Open the extracted **fdm-flatpak-integration** folder.
+3. Open the extracted **fdm-flatpak-integration-main** folder. GitHub includes the branch name in the ZIP folder; for the `main` branch, the folder is normally named `fdm-flatpak-integration-main`.
 4. Open a terminal in that folder. In many file managers, you can right-click an empty area and choose **Open in Terminal**. The wording varies by desktop.
 5. Check that the folder contains **install.sh** and **README.md**.
 
@@ -187,21 +179,37 @@ The installer is cautious:
 - Symlink destinations and symlinked parent directories are rejected.
 - All four destinations are checked before the installer starts writing.
 
-The installer does **not** check whether Firefox, the FDM extension, or the host proxy is installed and configured. That is why you must check the prerequisites above yourself.
+The installer does not verify Firefox, the official extension, or the host-proxy configuration. Run the doctor step below for the checks it can perform.
 
-### 4. Restart Firefox and test
+### 4. Verify the setup with the doctor
+
+Run this from the project folder:
+
+~~~sh
+sh ./scripts/fdm-doctor.sh
+~~~
+
+The doctor is read-only. It checks the Flatpak applications, FDM's bundled native host, Firefox version and D-Bus permission, the host proxy package, the Firefox preference where it can identify the profile, and the installed manifest and wrapper. A nonzero exit status means a required check failed. Review warnings manually; the script cannot verify that the official extension is installed or perform a real download. See [Doctor script](docs/doctor.md) for the checks and their limitations.
+
+### 5. Restart Firefox and test
 
 Close Firefox completely, then open it again.
 
 Try a direct HTTP or HTTPS download link from a website you trust. The expected behaviour is for the FDM extension to pass the download to FDM.
 
-**Runtime verification:** On the reference Bazzite setup, direct GET downloads were received and completed by FDM, duplicate submissions were detected, and downloads still worked after restarting FDM while Firefox remained open. POST-based downloads have known upstream reliability limitations; read [Testing status](#testing-status) and [POST limitations](docs/runtime-verification.md#post-limitations) before relying on them.
+Direct GET interception was verified in the reference environment. See [Testing status](#testing-status) for the version scope and the POST warning, and the [runtime verification report](docs/runtime-verification.md) for test evidence.
 
 ### About the optional FDM Add link handler
 
 The installer also places a desktop entry for the separate **fdm-add:** link handler. This is unrelated to Firefox's normal download interception.
 
-The desktop entry makes the handler available to the desktop environment, but the installer does **not** change your default application or force FDM Add to handle these links. Choose **FDM Add** in your desktop's default-application settings if you specifically want to use fdm-add: links. This helper accepts HTTP, HTTPS, FTP, and magnet links; it rejects unsupported schemes and links containing whitespace or control characters.
+The desktop entry uses `NoDisplay=true`, so some default-application settings panels may hide it. To register it explicitly for your user, run:
+
+~~~sh
+xdg-mime default fdm-add.desktop x-scheme-handler/fdm-add
+~~~
+
+The installer does not set this default automatically. This helper accepts HTTP, HTTPS, FTP, and magnet links; it rejects unsupported schemes and links containing whitespace or control characters.
 
 The helper currently launches the stable **x86_64** FDM Flatpak command and sets **QT_QPA_PLATFORM=wayland**. Other architectures and display-server setups have not been verified.
 
@@ -217,6 +225,20 @@ The uninstaller removes only files that still match the versions generated by th
 
 Uninstalling does not remove FDM, Firefox, the FDM extension, or xdg-native-messaging-proxy. It does not change Firefox's Flatpak permissions or reset your desktop's default-application choices.
 
+### Undo the separate Firefox proxy setup
+
+The following steps are separate from the FDM integration uninstaller:
+
+1. Revoke Firefox's user-level D-Bus permission:
+
+   ~~~sh
+   flatpak override --user --no-talk-name=org.freedesktop.NativeMessagingProxy org.mozilla.firefox
+   ~~~
+
+2. In Firefox, open `about:config`, search for `widget.use-xdg-desktop-portal.native-messaging-proxy`, and use the preference's **Reset** control to restore its default value. Restart Firefox.
+
+3. **Optional:** If you installed the proxy package only for this integration and no other application depends on it, remove it. On Bazzite/Fedora Atomic, run `rpm-ostree uninstall xdg-native-messaging-proxy` and reboot to apply the deployment. On Fedora Workstation, run `sudo dnf remove xdg-native-messaging-proxy`.
+
 To see the installer's command options:
 
 ~~~sh
@@ -227,13 +249,13 @@ sh ./install.sh --help
 
 ### Firefox says the FDM native host is missing
 
-For a read-only check of the prerequisites and installed integration files, run `sh ./scripts/fdm-doctor.sh` from the project folder. See [Doctor script](docs/doctor.md) for the checks and how to interpret warnings.
+Run `sh ./scripts/fdm-doctor.sh` as described in [Verify the setup with the doctor](#4-verify-the-setup-with-the-doctor); see [Doctor script](docs/doctor.md) for how to interpret its results.
 
 Check these items:
 
 1. FDM and Firefox are installed as Flatpaks with the app IDs listed above.
 2. The official FDM extension is installed and enabled in Firefox.
-3. The host-side xdg-native-messaging-proxy is installed and running.
+3. The host-side xdg-native-messaging-proxy package is installed. It starts on demand through D-Bus; it does not need to remain manually started.
 4. Firefox is configured to use the proxy and can talk to **org.freedesktop.NativeMessagingProxy**.
 5. The manifest exists at **~/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json**.
 6. The wrapper path recorded in that manifest exists and the wrapper is executable.
@@ -275,20 +297,13 @@ The reference Bazzite setup was tested on **25 November 2026**:
 | FDM Flatpak — org.freedownloadmanager.Manager | 6.36.0.7128 |
 | Firefox Flatpak — org.mozilla.firefox | 161.0 |
 | Official FDM Firefox extension | 3.3.13 |
-| Host proxy | xdg-native-messaging-proxy |
+| Host proxy — xdg-native-messaging-proxy | 0.1.0-1.fc44 (Fedora 44 RPM) |
 
-**Verified successfully:**
+**Confirmed:** native-host lookup/launch and direct GET downloads. Detailed test cases, evidence, and scope are in the [runtime verification report](docs/runtime-verification.md).
 
-- Firefox's native-messaging proxy resolves the FDM manifest and starts the bundled `wenativehost`.
-- A direct GET attachment of approximately 2 MiB was intercepted and completed in FDM.
-- Two rapid clicks on the same URL were recognised as a duplicate. FDM showed its existing-download prompt; after it timed out, the second submission was aborted and only one completed entry remained.
-- FDM was restarted while Firefox and the native-messaging host stayed open. A subsequent GET download was received by the restarted FDM process and completed.
+**POST warning:** POST interception is unreliable in the tested FDM extension/FDM combination and may send the same request more than once. Do not use interception for requests with side effects or where a submission must happen only once. Exclude affected sites with the extension's **“Don't catch downloads from this site”** option and let Firefox handle those downloads. Raw JSON and multipart POST bodies have not been verified. See [POST limitations](docs/runtime-verification.md#post-limitations).
 
-**Known limitation: POST downloads are not reliable.** The installed extension 3.3.13 reconstructs URL-encoded form data from `requestBody.formData`, but the reconstructed body in our test contained extra leading and trailing ampersands. FDM then repeated the POST when creating a second download segment with a `Range` header. The test server correctly ignored `Range` on POST and returned HTTP 200; FDM logged an error for that redundant segment, although its first segment completed the whole file. Raw request bodies are not handled by the inspected extension code, so JSON and other non-form POST bodies must not be assumed to work. See [the detailed runtime report](docs/runtime-verification.md#post-limitations).
-
-For sites where a POST action must not be repeated, use the extension's **“Don't catch downloads from this site”** option and let Firefox handle that site's downloads directly. Do not rely on intercepted POST downloads for actions where replaying the request could have side effects.
-
-The results above apply to the exact versions tested. They are not a guarantee for every Linux distribution, extension release, FDM release, or website. The automated repository tests cover installer behaviour; they do not exercise FDM's proprietary extension or download engine.
+These results apply only to the listed versions and tested environment. The automated repository tests cover installer behaviour; they do not exercise FDM's proprietary extension or download engine.
 
 ### Run the automated tests
 
@@ -308,7 +323,8 @@ Python 3 is required. **desktop-file-validate** is used when available.
 - The wrapper forwards native-messaging arguments to FDM without changing the message stream. Standard output is reserved for protocol messages.
 - The fdm-add: helper allows only HTTP, HTTPS, FTP, and magnet schemes, rejects whitespace/control characters, passes the URL as one argument, and requests a five-second timeout for rejection notifications (where supported by the desktop notification service).
 - The installer writes only under your home folder and does not require elevated privileges.
-- The host-side proxy is security-sensitive. Its D-Bus access can expose host native-messaging services to the browser. Read the [proxy security notes](https://github.com/flatpak/xdg-native-messaging-proxy); this project does not configure the proxy or broaden Firefox's permissions.
+- The host-side proxy is security-sensitive. Its D-Bus access can expose host native-messaging services to the browser. Read the [proxy security notes](https://github.com/flatpak/xdg-native-messaging-proxy) and the warning in [Set up the host proxy](#set-up-the-host-proxy). The installer does not configure the proxy or change Firefox's permissions.
+- Read the repository's [security policy](SECURITY.md) for private vulnerability reporting and its [security notes](docs/security.md) for implementation details.
 
 FDM is proprietary software. This project does not include, modify, or redistribute FDM and is not affiliated with its publisher.
 
