@@ -38,6 +38,17 @@ flatpak info org.mozilla.firefox
 
 Each command should show information about the app. If either says the application is not installed, install it through your software centre or Flatpak before continuing.
 
+## Quick start
+
+1. **Install the host proxy** on your Linux system. Follow [Set up the host proxy](#set-up-the-host-proxy); the proxy must be installed outside Flatpak.
+2. **Grant Firefox the D-Bus permission** for your user:
+   `flatpak override --user --talk-name=org.freedesktop.NativeMessagingProxy org.mozilla.firefox`
+3. **Enable the Firefox preference** `widget.use-xdg-desktop-portal.native-messaging-proxy` by setting it to `2` in `about:config`, then restart Firefox.
+4. **Install the FDM bridge:** download/extract the project, run `sh ./install.sh` to preview, then `sh ./install.sh --apply` after reviewing the preview. Detailed steps are in [Install](#install).
+5. **Verify the setup** with `sh ./scripts/fdm-doctor.sh`. Review any warnings as well as failures; see [Doctor script](docs/doctor.md).
+
+The proxy permission expands Firefox's host-side native-messaging access and weakens its sandbox boundary. Read and understand the warning in [Set up the host proxy](#set-up-the-host-proxy) before granting it.
+
 ## Set up the host proxy
 
 This setup is separate from the FDM integration installer. Install the host package once per system. The Firefox permission and preference are per Linux user, so repeat steps 2–3 for each account that uses Firefox. If you have already installed **xdg-native-messaging-proxy**, granted Firefox the D-Bus permission below, and set the Firefox preference to **2**, skip to [Install](#install).
