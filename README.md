@@ -229,11 +229,13 @@ Uninstalling does not remove FDM, Firefox, the FDM extension, or xdg-native-mess
 
 The following steps are separate from the FDM integration uninstaller:
 
-1. Revoke Firefox's user-level D-Bus permission:
+1. Block Firefox from contacting the proxy by adding a user-level deny override:
 
    ~~~sh
    flatpak override --user --no-talk-name=org.freedesktop.NativeMessagingProxy org.mozilla.firefox
    ~~~
+
+   This explicitly denies the proxy's session-bus name for Firefox without resetting its other Flatpak overrides.
 
 2. In Firefox, open `about:config`, search for `widget.use-xdg-desktop-portal.native-messaging-proxy`, and use the preference's **Reset** control to restore its default value. Restart Firefox.
 
@@ -270,7 +272,7 @@ Read the path in the error. Back it up before making any manual changes. Only mo
 
 ### GET downloads work, but POST-based downloads behave strangely
 
-POST interception has a known limitation in the tested FDM extension/FDM combination. The extension reconstructs form data and FDM may repeat the POST when splitting a download. See [POST limitations](docs/runtime-verification.md#post-limitations). For affected sites, disable interception for that site using the extension's **“Don't catch downloads from this site”** option so Firefox handles the download.
+POST interception may send the same request more than once. For affected sites, disable interception using the extension's **“Don't catch downloads from this site”** option so Firefox handles the download. See the [detailed POST analysis](docs/runtime-verification.md#post-limitations).
 
 ### The proxy starts the host, but downloads do not reach FDM
 
