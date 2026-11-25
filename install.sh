@@ -26,7 +26,7 @@ esac
 : "${HOME:?HOME must be set}"
 case "$HOME" in /*) ;; *) echo 'install.sh: HOME must be an absolute path' >&2; exit 2 ;; esac
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 wrapper="$HOME/fdm-native-host-wrapper.sh"
 manifest_dir="$HOME/.mozilla/native-messaging-hosts"
 manifest="$manifest_dir/org.freedownloadmanager.fdm5.cnh.json"
@@ -48,6 +48,7 @@ desktop_escape() {
   printf '%s' "$quote"
   # Exec quoting is applied after the desktop-entry string escape layer:
   # backslashes need four copies; quote, dollar and backtick need two.
+  # shellcheck disable=SC2016
   printf '%s' "$1" | sed 's/\\/\\\\\\\\/g; s/"/\\\\"/g; s/\$/\\\\$/g; s/`/\\\\`/g; s/%/%%/g'
   printf '%s' "$quote"
 }
