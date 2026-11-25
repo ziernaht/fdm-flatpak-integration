@@ -57,25 +57,39 @@ cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.js
 }
 EOF
 profile_root="$home/.var/app/org.mozilla.firefox/config/mozilla/firefox"
+legacy_profile="$profile_root/legacy.default"
 profile="$profile_root/test.default-release"
 unused_profile="$profile_root/unused.profile"
-mkdir -p "$profile" "$unused_profile"
+mkdir -p "$legacy_profile" "$profile" "$unused_profile"
 cat > "$profile_root/profiles.ini" <<'EOF'
 [General]
 Version=2
 
 [Profile0]
-Name=default-release
+Name=legacy-default
 IsRelative=1
-Path=test.default-release
+Path=legacy.default
 Default=1
 
 [Profile1]
+Name=flatpak-install-default
+IsRelative=1
+Path=test.default-release
+
+[Profile2]
 Name=unused
 IsRelative=1
 Path=unused.profile
+
+[InstallCF146F38BCAB2D21]
+Default=test.default-release
+Locked=1
 EOF
-printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$profile/prefs.js"
+# The legacy default and an unused profile both have the preference, but the
+# installation-specific default deliberately does not.
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$legacy_profile/prefs.js"
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$unused_profile/prefs.js"
+printf 'user_pref("some.other.preference", 1);\n' > "$profile/prefs.js"
 
 # Fully configured: exits 0 with no failures.
 HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/good.out"
@@ -110,16 +124,53 @@ if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_NO_PROXY=1 sh "$root/scripts/fdm-doct
 fi
 grep -F 'xdg-native-messaging-proxy is not installed' "$tmp/noproxy.out" >/dev/null
 
-# A stale preference in an unused profile must not produce a false OK.
-printf 'user_pref("some.other.preference", 1);\n' > "$profile/prefs.js"
-printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$unused_profile/prefs.js"
-HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/nopref.out"
-grep -F '[WARN]' "$tmp/nopref.out" >/dev/null
-grep -F 'could not confirm widget.use-xdg-desktop-portal.native-messaging-proxy is 2 in the default Firefox profile' "$tmp/nopref.out" >/dev/null
-if grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2' "$tmp/nopref.out" >/dev/null; then
-  echo 'doctor accepted a preference from an unused Firefox profile' >&2
+# The [Install...] default must win over ProfileN Default=1 and unused profiles.
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/install-default.out"
+grep -F 'could not confirm widget.use-xdg-desktop-portal.native-messaging-proxy is 2 in the default Firefox profile' "$tmp/install-default.out" >/dev/null
+if grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2' "$tmp/install-default.out" >/dev/null; then
+  echo 'doctor read the legacy or unused profile instead of the install default' >&2
   exit 1
 fi
+
+# Once the installation-specific default is configured, it should report OK.
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$profile/prefs.js"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/install-default-ok.out"
+grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2 in the default profile' "$tmp/install-default-ok.out" >/dev/null
+
+# A legacy profiles.ini without any [Install...] sections still uses Default=1.
+cp "$profile_root/profiles.ini" "$tmp/profiles-with-install.ini"
+cat > "$profile_root/profiles.ini" <<'EOF'
+[General]
+Version=2
+
+[Profile0]
+Name=legacy-default
+IsRelative=1
+Path=legacy.default
+Default=1
+
+[Profile1]
+Name=flatpak-install-default
+IsRelative=1
+Path=test.default-release
+EOF
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/legacy-default.out"
+grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2 in the default profile' "$tmp/legacy-default.out" >/dev/null
+
+# Multiple installation sections are ambiguous, even if only one has Default.
+cp "$tmp/profiles-with-install.ini" "$profile_root/profiles.ini"
+cat >> "$profile_root/profiles.ini" <<'EOF'
+
+[InstallANOTHERINSTALL]
+Locked=1
+EOF
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/multiple-install-defaults.out"
+grep -F 'multiple Firefox installation sections found' "$tmp/multiple-install-defaults.out" >/dev/null
+if grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2' "$tmp/multiple-install-defaults.out" >/dev/null; then
+  echo 'doctor guessed between multiple Firefox installation sections' >&2
+  exit 1
+fi
+cp "$tmp/profiles-with-install.ini" "$profile_root/profiles.ini"
 
 # Old Firefox fails.
 if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_FF_VERSION=150.0 sh "$root/scripts/fdm-doctor.sh" > "$tmp/old.out"; then
