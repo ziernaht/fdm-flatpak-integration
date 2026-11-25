@@ -16,7 +16,7 @@ if any check fails. Warnings do not change the exit status.
 | `flatpak` command | Flatpak is missing |
 | FDM Flatpak and its bundled `wenativehost` | FDM is not installed, or an update moved the native host |
 | Firefox Flatpak and version | Firefox is not installed or older than 157 |
-| Firefox D-Bus permission | `org.freedesktop.NativeMessagingProxy=talk` is not in the user override |
+| Firefox D-Bus permission | The effective Flatpak override does not allow `org.freedesktop.NativeMessagingProxy=talk` (the grant may be user- or system-scoped) |
 | Host proxy package | `xdg-native-messaging-proxy` is not installed (checked with `rpm` or `dpkg`) |
 | Manifest | The file is missing, is not valid JSON, or does not list the FDM extension ID |
 | Wrapper | The path in the manifest does not exist or is not executable |
@@ -24,8 +24,10 @@ if any check fails. Warnings do not change the exit status.
 These checks only warn, because the result can be wrong on some setups:
 
 - The Firefox preference `widget.use-xdg-desktop-portal.native-messaging-proxy`
-  is looked up in the Flatpak profile's `prefs.js` and `user.js`. The profile
-  location may differ, and Firefox writes `prefs.js` when it closes.
+  is looked up in the Flatpak profile's `prefs.js` and `user.js`. The script
+  checks the current Flatpak profile location (`config/mozilla/firefox`) and
+  also the older `.mozilla/firefox` location. Firefox writes `prefs.js` when
+  it closes, so a recent preference change may not appear until then.
 - The `fdm-add` helper is optional and only needed for `fdm-add:` links.
 
 The script never writes files, never edits Firefox or FDM settings, and never

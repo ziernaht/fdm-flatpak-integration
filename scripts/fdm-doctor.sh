@@ -71,7 +71,9 @@ if [ "$have_flatpak" -eq 1 ]; then
           fail "Firefox $ff_version is too old (need $MIN_FIREFOX or newer)"
         fi ;;
     esac
-    if override=$(flatpak override --user --show "$FF_APP" 2>/dev/null) &&
+    # --show reports the effective override configuration. Checking only the
+    # user scope misses valid grants installed at system scope.
+    if override=$(flatpak override --show "$FF_APP" 2>/dev/null) &&
        printf '%s\n' "$override" | grep -Fq "$PROXY_BUS=talk"; then
       ok "Firefox may talk to $PROXY_BUS"
     else
@@ -100,12 +102,18 @@ fi
 
 pref_found=0
 profiles_seen=0
-for prefs in "$HOME/.var/app/$FF_APP/.mozilla/firefox"/*/prefs.js "$HOME/.var/app/$FF_APP/.mozilla/firefox"/*/user.js; do
-  [ -f "$prefs" ] || continue
-  profiles_seen=1
-  if grep -Fq "\"$PREF\", 2)" "$prefs"; then
-    pref_found=1
-  fi
+# Current Firefox Flatpak profiles live under config/mozilla/firefox. Keep the
+# older location as a fallback for installations created by older packaging.
+for profile_root in \
+  "$HOME/.var/app/$FF_APP/config/mozilla/firefox" \
+  "$HOME/.var/app/$FF_APP/.mozilla/firefox"; do
+  for prefs in "$profile_root"/*/prefs.js "$profile_root"/*/user.js; do
+    [ -f "$prefs" ] || continue
+    profiles_seen=1
+    if grep -Fq "\"$PREF\", 2)" "$prefs"; then
+      pref_found=1
+    fi
+  done
 done
 if [ "$pref_found" -eq 1 ]; then
   ok "Firefox preference $PREF is set to 2"
@@ -151,10 +159,10 @@ PY
   fi
   if [ -z "$host_path" ]; then
     fail 'manifest has no wrapper path'
-  elif [ -x "$host_path" ]; then
+  elif [ -f "$host_path" ] && [ -x "$host_path" ]; then
     ok "wrapper exists and is executable: $host_path"
   else
-    fail "wrapper missing or not executable: $host_path"
+    fail "wrapper missing, not a regular file, or not executable: $host_path"
   fi
 fi
 

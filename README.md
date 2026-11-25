@@ -227,6 +227,8 @@ sh ./install.sh --help
 
 ### Firefox says the FDM native host is missing
 
+For a read-only check of the prerequisites and installed integration files, run `sh ./scripts/fdm-doctor.sh` from the project folder. See [Doctor script](docs/doctor.md) for the checks and how to interpret warnings.
+
 Check these items:
 
 1. FDM and Firefox are installed as Flatpaks with the app IDs listed above.
