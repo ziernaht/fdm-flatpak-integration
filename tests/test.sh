@@ -8,7 +8,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for script in sh "$root/install.sh" "$root/native-host/fdm-native-host-wrapper.sh" "$root/link-handler/fdm-add" "$root/tests/test.sh"; do
+for script in "$root/install.sh" "$root/native-host/fdm-native-host-wrapper.sh" "$root/link-handler/fdm-add" "$root/tests/test.sh"; do
   sh -n "$script"
 done
 cmp "$root/native-host/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
