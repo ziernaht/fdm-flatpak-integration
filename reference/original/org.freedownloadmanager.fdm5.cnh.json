@@ -1,0 +1,7 @@
+{
+  "name": "org.freedownloadmanager.fdm5.cnh",
+  "description": "Free Download Manager native messaging host",
+  "path": "/var/home/ps5/fdm-native-host-wrapper.sh",
+  "type": "stdio",
+  "allowed_extensions": ["fdm_ffext2@freedownloadmanager.org"]
+}

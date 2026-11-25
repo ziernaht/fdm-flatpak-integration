@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FDM Add
+Exec=@FDM_ADD_EXECUTABLE@ %u
+MimeType=x-scheme-handler/fdm-add;
+NoDisplay=true
+Terminal=false

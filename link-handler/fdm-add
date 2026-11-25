@@ -1,0 +1,14 @@
+#!/bin/sh
+# Forward a validated link to the FDM Flatpak GUI as one argument.
+url="${1#fdm-add:}"
+case "$url" in
+  *[[:space:][:cntrl:]]*) reason="whitespace or control characters" ;;
+  http://*|https://*|ftp://*|magnet:*) reason= ;;
+  *) reason="unsupported scheme" ;;
+esac
+if [ -n "$reason" ]; then
+  echo "fdm-add: rejected link ($reason)" >&2
+  command -v notify-send >/dev/null 2>&1 && notify-send -a "FDM Add" "Link not sent to FDM" "Rejected: $reason"
+  exit 1
+fi
+exec /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=fdm --env=QT_QPA_PLATFORM=wayland org.freedownloadmanager.Manager "$url"

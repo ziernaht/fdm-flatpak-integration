@@ -1,0 +1,9 @@
+*.log
+*.part
+*.download
+*.tmp
+*.swp
+.DS_Store
+__pycache__/
+.env
+.env.*
