@@ -68,12 +68,6 @@ test "$(grep -c '^identical, skip:' "$tmp/populated-dry-run")" -eq 4
 after=$(find "$home" -type f -exec sha256sum {} \; | sort)
 test "$before" = "$after"
 
-# Required read-only dry run against the real HOME. Never apply to this HOME.
-if [ "${HOME-}" = /var/home/example-user ]; then
-  HOME=/var/home/example-user "$root/install.sh" > "$tmp/live-dry-run"
-  test "$(grep -c '^identical, skip:' "$tmp/live-dry-run")" -eq 4
-fi
-
 # Repeated apply skips identical destinations; a changed file blocks the full install.
 HOME="$home" PATH="$tmp/bin:$PATH" "$root/install.sh" --apply > "$tmp/repeat"
 test "$(grep -c '^identical, skip:' "$tmp/repeat")" -eq 4

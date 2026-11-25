@@ -8,7 +8,8 @@
 - Tests check shell syntax, rendered JSON and exact reference snapshots, desktop validation, dry-run, and install/uninstall in temporary HOME directories.
 - Manifest restricts the caller to `fdm_ffext2@freedownloadmanager.org` and declares stdio transport.
 - `fdm-add` rejects unsupported schemes and whitespace/control characters, and quotes the URL as one GUI argument.
+- Reference snapshots use a neutral example home path instead of the original machine-specific account path.
 
 ## Limitations
 
-No end-to-end download, POST, duplicate, reconnect/retry, or close/reopen test was performed. No valid URI was passed to the helper during tests. The proxy logs confirm manifest lookup and host start, not a successful download. The Flatpak-internal host path may change with upstream packaging and should be rechecked when packaging changes. Original files are preserved in `reference/original/`.
+No end-to-end download, POST, duplicate, reconnect/retry, or close/reopen test was performed. No valid URI was passed to the helper during tests. The proxy logs confirm manifest lookup and host start, not a successful download. The Flatpak-internal host path may change with upstream packaging and should be rechecked when packaging changes. Sanitized baseline snapshots are preserved in `reference/original/`.
