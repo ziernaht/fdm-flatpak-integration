@@ -8,7 +8,7 @@ case "$url" in
 esac
 if [ -n "$reason" ]; then
   echo "fdm-add: rejected link ($reason)" >&2
-  command -v notify-send >/dev/null 2>&1 && notify-send -a "FDM Add" "Link not sent to FDM" "Rejected: $reason"
+  command -v notify-send >/dev/null 2>&1 && notify-send -t 5000 -a "FDM Add" "Link not sent to FDM" "Rejected: $reason"
   exit 1
 fi
 exec /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=fdm --env=QT_QPA_PLATFORM=wayland org.freedownloadmanager.Manager "$url"
