@@ -13,11 +13,22 @@ case "${1-}" in
   --uninstall) mode=uninstall ;;
   --help)
     cat <<'EOF'
-Usage: install.sh [--apply|--uninstall|--help]
+FDM Flatpak integration installer
 
-With no option, show the per-user installation plan without writing files.
---apply installs files under HOME; existing differing files are never replaced.
---uninstall removes only files whose contents match the generated files.
+Usage:
+  sh ./install.sh             Preview the changes (does not write files)
+  sh ./install.sh --apply     Install the integration
+  sh ./install.sh --uninstall Remove unchanged integration files
+  sh ./install.sh --help      Show this help
+
+The preview is read-only. Review it before running the installer with --apply.
+
+The installer:
+- Installs files only in your home folder; it does not use sudo.
+- Requires Flatpak and the FDM Flatpak to be installed before --apply.
+- Never overwrites a different existing file or follows a symlink.
+- Does not install Firefox, the FDM extension, or xdg-native-messaging-proxy.
+- Removes only files that still match the versions supplied by this project.
 EOF
     exit 0 ;;
   *) echo "install.sh: unknown option: $1" >&2; exit 2 ;;
@@ -141,7 +152,11 @@ check_target "$manifest" "$tmpdir/manifest"
 check_target "$helper" "$root/link-handler/fdm-add"
 check_target "$desktop" "$tmpdir/desktop"
 
-if [ "$mode" = dry-run ]; then exit 0; fi
+if [ "$mode" = dry-run ]; then
+  printf '\nPreview complete. No files were changed.\n'
+  printf 'To install, run: sh ./install.sh --apply\n'
+  exit 0
+fi
 
 if [ "$mode" = apply ]; then
   command -v flatpak >/dev/null 2>&1 || { echo 'install.sh: flatpak command not found' >&2; exit 1; }
@@ -177,3 +192,10 @@ install_one "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh"
 install_one "$manifest" "$tmpdir/manifest"
 install_one "$helper" "$root/link-handler/fdm-add"
 install_one "$desktop" "$tmpdir/desktop"
+
+if [ "$mode" = uninstall ]; then
+  printf '\nUninstall check complete. Any files you changed were left untouched.\n'
+else
+  printf '\nInstallation complete.\n'
+  printf 'Next step: close Firefox completely, then open it again.\n'
+fi
