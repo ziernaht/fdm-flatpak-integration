@@ -44,7 +44,7 @@ Each command should show information about the app. If either says the applicati
 
 ## Set up the host proxy
 
-This setup is separate from the FDM integration installer. You normally do it **once per Linux installation**. If you have already configured this proxy for Firefox and another native-messaging extension works, you can skip to [Install](#install).
+This setup is separate from the FDM integration installer. Install the host package once per system. The Firefox permission and preference are per Linux user, so repeat steps 2–3 for each account that uses Firefox. If you have already configured the proxy and another native-messaging extension works in Firefox, you can skip to [Install](#install).
 
 > [!WARNING]
 > The proxy is security-sensitive. It gives Firefox access to host-side native-messaging hosts that are available to the proxy, not just FDM. A native-messaging host runs outside Firefox's Flatpak sandbox. Only enable this if you understand and accept that trust boundary. Read the [proxy project's security notes](https://github.com/flatpak/xdg-native-messaging-proxy#security). Do **not** grant Firefox broad filesystem access or unrestricted D-Bus access as a workaround.
@@ -88,7 +88,13 @@ Open a terminal and run:
 flatpak override --user --talk-name=org.freedesktop.NativeMessagingProxy org.mozilla.firefox
 ~~~
 
-This adds the specific D-Bus permission for the **Firefox Flatpak only**, for your user. It does not grant general filesystem access. You do not need to copy the FDM manifest into Firefox's sandbox; Firefox asks the host proxy for the manifest.
+This adds the specific D-Bus permission for the **Firefox Flatpak only**, for your user. It does not grant general filesystem access. To inspect the user-level overrides, run:
+
+~~~sh
+flatpak override --user --show org.mozilla.firefox
+~~~
+
+Look for `org.freedesktop.NativeMessagingProxy=talk` under the session-bus policy. You do not need to copy the FDM manifest into Firefox's sandbox; Firefox asks the host proxy for the manifest.
 
 ### 3. Enable proxy support in Firefox
 
