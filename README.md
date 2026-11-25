@@ -5,7 +5,7 @@ Connect the official Free Download Manager (FDM) Firefox extension to FDM when b
 **Tested reference platform:** Bazzite. Other distributions may work, but they have not been verified.
 
 > [!IMPORTANT]
-> **One requirement must already be in place:** Firefox Flatpak must be able to use the host-side **xdg-native-messaging-proxy**. This project does not install or configure that proxy. If you have not set it up, stop here and follow the [proxy project's instructions](https://github.com/flatpak/xdg-native-messaging-proxy) first. The proxy is security-sensitive; read its [security notes](https://github.com/flatpak/xdg-native-messaging-proxy#security).
+> **One separate, one-time setup is required before installing this project:** the host-side **xdg-native-messaging-proxy** must be installed, and Firefox Flatpak must be configured to use it. Follow [Set up the host proxy](#set-up-the-host-proxy) below. The FDM installer does not install the proxy.
 
 ## What this project does
 
@@ -18,7 +18,7 @@ This project installs the small FDM-specific bridge that connects those existing
 3. The proxy starts the FDM wrapper installed by this project.
 4. The wrapper starts the native-messaging program included with the FDM Flatpak.
 
-**This project does not** install FDM, Firefox, the Firefox extension, or the host proxy. It does not change Flatpak permissions or require administrator access.
+**The FDM integration installer does not** install FDM, Firefox, the Firefox extension, or the host proxy. It writes only to your home folder and does not require administrator access. The separate proxy setup above installs a host package and adds a user-scoped D-Bus permission for Firefox.
 
 ## Before you install
 
@@ -26,9 +26,9 @@ You need all of the following:
 
 - Linux with Flatpak.
 - FDM installed as the Flatpak **org.freedownloadmanager.Manager**.
-- Firefox installed as the Flatpak **org.mozilla.firefox**.
+- Firefox **157 or newer**, installed as the Flatpak **org.mozilla.firefox**.
 - The official [FDM extension for Firefox](https://addons.mozilla.org/firefox/addon/free-download-manager-addon/), installed and enabled.
-- The host-side **xdg-native-messaging-proxy**, configured so Firefox Flatpak can reach the **org.freedesktop.NativeMessagingProxy** D-Bus service.
+- The host-side **xdg-native-messaging-proxy**, installed and configured as described below so Firefox can reach the **org.freedesktop.NativeMessagingProxy** D-Bus service.
 
 You can check that FDM and Firefox are installed by opening a terminal and running:
 
@@ -39,7 +39,75 @@ flatpak info org.mozilla.firefox
 
 Each command should show information about the app. If either says the application is not installed, install it through your software centre or Flatpak before continuing.
 
-**Not sure whether the proxy is installed?** The installer cannot check or set it up for you. Follow the proxy project's documentation and your distribution's guidance before continuing. Do not work around this requirement by granting Firefox broad filesystem access or unrestricted D-Bus permissions.
+**Not sure whether the proxy is installed?** Complete the one-time setup in [Set up the host proxy](#set-up-the-host-proxy) before continuing.
+
+
+## Set up the host proxy
+
+This setup is separate from the FDM integration installer. You normally do it **once per Linux installation**. If you have already configured this proxy for Firefox and another native-messaging extension works, you can skip to [Install](#install).
+
+> [!WARNING]
+> The proxy is security-sensitive. It gives Firefox access to host-side native-messaging hosts that are available to the proxy, not just FDM. A native-messaging host runs outside Firefox's Flatpak sandbox. Only enable this if you understand and accept that trust boundary. Read the [proxy project's security notes](https://github.com/flatpak/xdg-native-messaging-proxy#security). Do **not** grant Firefox broad filesystem access or unrestricted D-Bus access as a workaround.
+
+### 1. Install the proxy on the Linux host
+
+Install the package on the host operating system, **not inside a Flatpak or Distrobox container**.
+
+**Bazzite, Fedora Silverblue, or another Fedora Atomic desktop**
+
+First check whether it is already installed:
+
+~~~sh
+rpm -q xdg-native-messaging-proxy
+~~~
+
+If the command says the package is not installed, search for and install the Fedora package:
+
+~~~sh
+rpm-ostree search xdg-native-messaging-proxy
+rpm-ostree install xdg-native-messaging-proxy
+~~~
+
+When the new deployment has been created, **restart your computer** to apply it. Package layering is a system-level change on Fedora Atomic desktops; see the [Bazzite package-layering notes](https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/) before proceeding. If the package cannot be found for your release, do not download a random build; check your distribution's package guidance.
+
+**Regular Fedora Workstation**
+
+Install the package from Fedora's repositories:
+
+~~~sh
+sudo dnf install xdg-native-messaging-proxy
+~~~
+
+The package is listed in [Fedora Packages](https://packages.fedoraproject.org/pkgs/xdg-native-messaging-proxy/). Other Linux distributions may package it differently; use your distribution's package and service instructions, or consult the [upstream project](https://github.com/flatpak/xdg-native-messaging-proxy).
+
+### 2. Allow Firefox to contact the proxy
+
+Open a terminal and run:
+
+~~~sh
+flatpak override --user --talk-name=org.freedesktop.NativeMessagingProxy org.mozilla.firefox
+~~~
+
+This adds the specific D-Bus permission for the **Firefox Flatpak only**, for your user. It does not grant general filesystem access. You do not need to copy the FDM manifest into Firefox's sandbox; Firefox asks the host proxy for the manifest.
+
+### 3. Enable proxy support in Firefox
+
+This requires Firefox **157 or newer**.
+
+1. Open Firefox.
+2. Enter `about:config` in the address bar and press Enter.
+3. Accept the warning if Firefox displays one.
+4. Search for `widget.use-xdg-desktop-portal.native-messaging-proxy`.
+5. Set the preference to the number **2**. This enables automatic detection of the proxy.
+6. Close Firefox completely and open it again.
+
+Do not change the similarly named `native-messaging` preference; the setting above specifically enables the **native-messaging-proxy** backend.
+
+### 4. Continue with the FDM integration
+
+The proxy is now configured for Firefox. Continue with the [FDM integration installation](#install) below. This project's installer adds the FDM-specific manifest and wrapper that the proxy needs to find.
+
+For reference, Mozilla documents the Firefox-side behaviour in its [native-messaging proxy notes](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html), and the proxy project documents its [architecture and security considerations](https://github.com/flatpak/xdg-native-messaging-proxy#readme).
 
 ## Install
 
@@ -82,7 +150,7 @@ sh ./install.sh --apply
 
 The installer checks that Flatpak and the FDM Flatpak are present, and that FDM contains the native-host program this integration needs. It then creates the files listed below in your home folder.
 
-**No sudo, administrator password, or system-wide changes are needed.**
+**This step does not need sudo, an administrator password, or system-wide changes.** (The separate host-proxy setup above may require administrator authorization.)
 
 | File created | Purpose |
 |---|---|
