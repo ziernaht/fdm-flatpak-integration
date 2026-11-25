@@ -47,7 +47,7 @@ Each command should show information about the app. If either says the applicati
 4. **Install the FDM bridge:** download/extract the project, run `sh ./install.sh` to preview, then `sh ./install.sh --apply` after reviewing the preview. Detailed steps are in [Install](#install).
 5. **Verify the setup** with `sh ./scripts/fdm-doctor.sh`. Review any warnings as well as failures; see [Doctor script](docs/doctor.md).
 
-The proxy permission expands Firefox's host-side native-messaging access and weakens its sandbox boundary. Read and understand the warning in [Set up the host proxy](#set-up-the-host-proxy) before granting it.
+Read the [security warning in Set up the host proxy](#set-up-the-host-proxy) before granting the permission.
 
 ## Set up the host proxy
 
