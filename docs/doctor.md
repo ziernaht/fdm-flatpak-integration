@@ -24,11 +24,15 @@ if any check fails. Warnings do not change the exit status.
 These checks produce warnings rather than failures:
 
 - The Firefox preference `widget.use-xdg-desktop-portal.native-messaging-proxy`
-  is checked only in the default profile selected by `profiles.ini`, under the
-  current Flatpak profile location (`config/mozilla/firefox`) or the older
-  `.mozilla/firefox` location. If the preference is not explicitly recorded
-  as `2`, verify its effective value in `about:config`; Firefox may also
-  write `prefs.js` only when it closes.
+  is checked in the default profile selected by `profiles.ini`. Firefox 67+
+  uses the `Default` path in its `[Install...]` section for each installation;
+  the older `ProfileN Default=1` marker is used only when no installation
+  sections exist. If multiple installation defaults are present, the script
+  warns because it cannot safely identify which belongs to this Flatpak.
+  The script checks the current Flatpak profile location
+  (`config/mozilla/firefox`) and the older `.mozilla/firefox` location.
+  If the preference is not explicitly recorded as `2`, verify its effective
+  value in `about:config`; Firefox may write `prefs.js` only when it closes.
 - If Flatpak cannot report the Firefox version, the version check warns.
 - If neither `rpm` nor `dpkg` is available, the host proxy package cannot be checked.
 - Without `python3`, the script uses a limited manifest fallback and warns

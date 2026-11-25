@@ -102,22 +102,31 @@ fi
 
 pref_found=0
 active_profile=
+profile_warning=
 tab=$(printf '\t')
-# Use profiles.ini to inspect only Firefox's default profile. Searching every
-# directory can report OK because an unused profile has a stale preference.
+# Firefox 67+ records a dedicated default under [Install<hash>]. The old
+# ProfileN Default=1 marker is only a fallback for legacy profiles.ini files.
 for profile_root in \
   "$HOME/.var/app/$FF_APP/config/mozilla/firefox" \
   "$HOME/.var/app/$FF_APP/.mozilla/firefox"; do
   [ -f "$profile_root/profiles.ini" ] || continue
   profile_info=$(awk -F= '
-    function emit_profile() {
-      if (!found && section ~ /^Profile[0-9]+$/ && is_default == "1" && path != "") {
-        printf "%s\t%s\n", relative, path
-        found=1
+    function trim(s) {
+      sub(/^[ \t]+/, "", s)
+      sub(/[ \t]+$/, "", s)
+      return s
+    }
+    function emit_legacy() {
+      if (section ~ /^Profile[0-9]+$/ && is_default == "1" && path != "") {
+        legacy_count++
+        legacy_path=path
+        legacy_relative=relative
       }
     }
     /^\[/ {
-      if (section != "") emit_profile()
+      if (section != "") {
+        if (section ~ /^Profile[0-9]+$/) emit_legacy()
+      }
       section=$0
       sub(/^\[/, "", section)
       sub(/\]$/, "", section)
@@ -126,31 +135,68 @@ for profile_root in \
       is_default="0"
       next
     }
-    section ~ /^Profile[0-9]+$/ {
-      key=$1
-      gsub(/^[ \t]+|[ \t]+$/, "", key)
+    /=/ {
+      key=trim($1)
       value=$0
       sub(/^[^=]*=/, "", value)
-      sub(/^[ \t]+/, "", value)
-      sub(/[ \t]+$/, "", value)
-      if (key == "Path") path=value
-      else if (key == "IsRelative") relative=value
-      else if (key == "Default" && value == "1") is_default="1"
+      value=trim(value)
+      if (section ~ /^Profile[0-9]+$/) {
+        if (key == "Path") path=value
+        else if (key == "IsRelative") relative=value
+        else if (key == "Default" && value == "1") is_default="1"
+      } else if (section ~ /^Install[^]]+$/) {
+        if (key == "Default" && value != "") {
+          install_count++
+          install_path=value
+        }
+      }
     }
-    END { if (section != "") emit_profile() }
+    END {
+      if (section ~ /^Profile[0-9]+$/) emit_legacy()
+      if (install_count == 1)
+        printf "install\t%s\n", install_path
+      else if (install_count > 1)
+        print "ambiguous-install\t"
+      else if (legacy_count == 1)
+        printf "legacy\t%s\t%s\n", legacy_relative, legacy_path
+      else if (legacy_count > 1)
+        print "ambiguous-legacy\t"
+    }
   ' "$profile_root/profiles.ini")
-  if [ -n "$profile_info" ]; then
-    profile_relative=${profile_info%%"$tab"*}
-    profile_path=${profile_info#*"$tab"}
-    if [ "$profile_relative" = "0" ]; then
-      active_profile=$profile_path
-    else
-      active_profile="$profile_root/$profile_path"
-    fi
-    break
-  fi
+  case "$profile_info" in
+    install"$tab"*)
+      profile_path=${profile_info#*"$tab"}
+      if [ -n "$profile_path" ]; then
+        case "$profile_path" in
+          /*) active_profile=$profile_path ;;
+          *) active_profile="$profile_root/$profile_path" ;;
+        esac
+      fi
+      break ;;
+    legacy"$tab"*)
+      profile_relative=${profile_info#*"$tab"}
+      profile_relative=${profile_relative%%"$tab"*}
+      profile_path=${profile_info##*"$tab"}
+      if [ "$profile_relative" = "0" ]; then
+        active_profile=$profile_path
+      else
+        active_profile="$profile_root/$profile_path"
+      fi
+      break ;;
+    ambiguous-install"$tab"*)
+      profile_warning="multiple Firefox installation defaults found; cannot identify the Flatpak installation's profile"
+      break ;;
+    ambiguous-legacy"$tab"*)
+      profile_warning="multiple legacy Firefox defaults found; cannot identify the default profile"
+      break ;;
+    *)
+      profile_warning="could not identify a default Firefox profile"
+      break ;;
+  esac
 done
-if [ -n "$active_profile" ] && [ -d "$active_profile" ]; then
+if [ -n "$profile_warning" ]; then
+  warn "$profile_warning; could not check $PREF"
+elif [ -n "$active_profile" ] && [ -d "$active_profile" ]; then
   for prefs in "$active_profile/prefs.js" "$active_profile/user.js"; do
     [ -f "$prefs" ] || continue
     if grep -Fq "\"$PREF\", 2)" "$prefs"; then
