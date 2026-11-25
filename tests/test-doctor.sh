@@ -92,6 +92,7 @@ grep -F 'xdg-native-messaging-proxy is not installed' "$tmp/noproxy.out" >/dev/n
 rm "$profile/prefs.js"
 HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/nopref.out"
 grep -F '[WARN]' "$tmp/nopref.out" >/dev/null
+grep -F 'could not confirm widget.use-xdg-desktop-portal.native-messaging-proxy is 2' "$tmp/nopref.out" >/dev/null
 
 # Old Firefox fails.
 if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_FF_VERSION=150.0 sh "$root/scripts/fdm-doctor.sh" > "$tmp/old.out"; then

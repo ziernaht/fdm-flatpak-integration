@@ -118,7 +118,7 @@ done
 if [ "$pref_found" -eq 1 ]; then
   ok "Firefox preference $PREF is set to 2"
 elif [ "$profiles_seen" -eq 1 ]; then
-  warn "$PREF is not 2 in the Firefox profile (set it in about:config, then restart Firefox)"
+  warn "could not confirm $PREF is 2 from the profile files (check its effective value in about:config, then restart Firefox)"
 else
   warn "no Firefox Flatpak profile found; could not check $PREF"
 fi

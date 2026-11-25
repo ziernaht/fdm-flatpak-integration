@@ -26,7 +26,9 @@ These checks only warn, because the result can be wrong on some setups:
 - The Firefox preference `widget.use-xdg-desktop-portal.native-messaging-proxy`
   is looked up in the Flatpak profile's `prefs.js` and `user.js`. The script
   checks the current Flatpak profile location (`config/mozilla/firefox`) and
-  also the older `.mozilla/firefox` location. Firefox writes `prefs.js` when
+  also the older `.mozilla/firefox` location. If no explicit value of `2` is
+  recorded, the script cannot determine the effective default from these files
+  alone; verify the value in `about:config`. Firefox writes `prefs.js` when
   it closes, so a recent preference change may not appear until then.
 - The `fdm-add` helper is optional and only needed for `fdm-add:` links.
 
