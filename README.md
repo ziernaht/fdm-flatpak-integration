@@ -195,7 +195,7 @@ Close Firefox completely, then open it again.
 
 Try a direct HTTP or HTTPS download link from a website you trust. The expected behaviour is for the FDM extension to pass the download to FDM.
 
-**Important testing limitation:** A complete download through this integration has not yet been verified. The proxy was seen finding and starting the native host, but that alone does not prove a download succeeds. See [Testing status](#testing-status).
+**Runtime verification:** On the reference Bazzite setup, direct GET downloads were received and completed by FDM, duplicate submissions were detected, and downloads still worked after restarting FDM while Firefox remained open. POST-based downloads have known upstream reliability limitations; read [Testing status](#testing-status) and [POST limitations](docs/runtime-verification.md#post-limitations) before relying on them.
 
 ### About the optional FDM Add link handler
 
@@ -244,9 +244,13 @@ This is a safety check, not an invitation to force the installation. The install
 
 Read the path in the error. Back it up before making any manual changes. Only move a conflicting file out of the way if you understand what it is and want the project version installed.
 
+### GET downloads work, but POST-based downloads behave strangely
+
+POST interception has a known limitation in the tested FDM extension/FDM combination. The extension reconstructs form data and FDM may repeat the POST when splitting a download. See [POST limitations](docs/runtime-verification.md#post-limitations). For affected sites, disable interception for that site using the extension's **“Don't catch downloads from this site”** option so Firefox handles the download.
+
 ### The proxy starts the host, but downloads do not reach FDM
 
-A proxy log showing **GetManifest** or **Start** confirms that Firefox reached the proxy's manifest lookup or host-launch path. It does **not** confirm that a download was transferred successfully.
+A proxy log showing **GetManifest** or **Start** confirms that Firefox reached the proxy's manifest lookup or host-launch path. It does **not**, by itself, confirm that a download was transferred successfully.
 
 Check the extension, FDM itself, and the proxy/host logs. Do not share private download URLs, cookies, credentials, or tokens when asking for help.
 
@@ -262,25 +266,27 @@ An FDM update may change this path. Check the contents of the updated Flatpak be
 
 ## Testing status
 
-The reference Bazzite setup was inspected with:
+The reference Bazzite setup was tested on **25 November 2026**:
 
-| Component | Inspected version |
+| Component | Tested version |
 |---|---:|
 | FDM Flatpak — org.freedownloadmanager.Manager | 6.36.0.7128 |
 | Firefox Flatpak — org.mozilla.firefox | 161.0 |
 | Official FDM Firefox extension | 3.3.13 |
+| Host proxy | xdg-native-messaging-proxy |
 
-The proxy returned the expected manifest and its logs showed requests to find and start the FDM host. This confirms the **manifest lookup and host-launch path only**.
+**Verified successfully:**
 
-These behaviours have **not** been confirmed end to end:
+- Firefox's native-messaging proxy resolves the FDM manifest and starts the bundled `wenativehost`.
+- A direct GET attachment of approximately 2 MiB was intercepted and completed in FDM.
+- Two rapid clicks on the same URL were recognised as a duplicate. FDM showed its existing-download prompt; after it timed out, the second submission was aborted and only one completed entry remained.
+- FDM was restarted while Firefox and the native-messaging host stayed open. A subsequent GET download was received by the restarted FDM process and completed.
 
-- A normal Firefox download completing through FDM
-- POST-based downloads
-- Duplicate-submission behaviour
-- Recovery after FDM is closed and reopened
-- Reconnection after restarting Firefox
+**Known limitation: POST downloads are not reliable.** The installed extension 3.3.13 reconstructs URL-encoded form data from `requestBody.formData`, but the reconstructed body in our test contained extra leading and trailing ampersands. FDM then repeated the POST when creating a second download segment with a `Range` header. The test server correctly ignored `Range` on POST and returned HTTP 200; FDM logged an error for that redundant segment, although its first segment completed the whole file. Raw request bodies are not handled by the inspected extension code, so JSON and other non-form POST bodies must not be assumed to work. See [the detailed runtime report](docs/runtime-verification.md#post-limitations).
 
-The versions above describe the inspected reference setup. They are not a guarantee for every Linux distribution or future release.
+For sites where a POST action must not be repeated, use the extension's **“Don't catch downloads from this site”** option and let Firefox handle that site's downloads directly. Do not rely on intercepted POST downloads for actions where replaying the request could have side effects.
+
+The results above apply to the exact versions tested. They are not a guarantee for every Linux distribution, extension release, FDM release, or website. The automated repository tests cover installer behaviour; they do not exercise FDM's proprietary extension or download engine.
 
 ### Run the automated tests
 
@@ -312,5 +318,6 @@ Please include:
 - Whether Firefox and FDM are Flatpaks
 - Firefox, FDM, and FDM extension versions
 - The exact error message and relevant proxy logs
+- Whether the download was a GET or POST, whether it used an HTML form, and whether it completed in Firefox or FDM
 
 Never include private download URLs, authentication tokens, cookies, passwords, or other sensitive information.
