@@ -45,7 +45,8 @@ assert data == {
 }
 PY
 cmp "$home/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
-cmp "$home/.local/bin/fdm-add" "$root/reference/original/fdm-add"
+sed 's/notify-send -a /notify-send -t 5000 -a /' "$root/reference/original/fdm-add" |
+  cmp - "$home/.local/bin/fdm-add"
 python3 - "$root" "$home" "$manifest" "$desktop" <<'PY'
 import pathlib, sys
 root, home, manifest, desktop = map(pathlib.Path, sys.argv[1:])
