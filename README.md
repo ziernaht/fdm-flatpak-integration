@@ -304,7 +304,7 @@ Python 3 is required. **desktop-file-validate** is used when available.
 
 - The native-messaging manifest allows only the official FDM extension ID to request this host.
 - The wrapper forwards native-messaging arguments to FDM without changing the message stream. Standard output is reserved for protocol messages.
-- The fdm-add: helper allows only HTTP, HTTPS, FTP, and magnet schemes, rejects whitespace/control characters, and passes the URL as one argument.
+- The fdm-add: helper allows only HTTP, HTTPS, FTP, and magnet schemes, rejects whitespace/control characters, passes the URL as one argument, and requests a five-second timeout for rejection notifications (where supported by the desktop notification service).
 - The installer writes only under your home folder and does not require elevated privileges.
 - The host-side proxy is security-sensitive. Its D-Bus access can expose host native-messaging services to the browser. Read the [proxy security notes](https://github.com/flatpak/xdg-native-messaging-proxy); this project does not configure the proxy or broaden Firefox's permissions.
 

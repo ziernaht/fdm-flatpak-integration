@@ -12,7 +12,10 @@ for script in "$root/install.sh" "$root/native-host/fdm-native-host-wrapper.sh" 
   sh -n "$script"
 done
 cmp "$root/native-host/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
-cmp "$root/link-handler/fdm-add" "$root/reference/original/fdm-add"
+# The active helper intentionally adds a bounded five-second rejection notice
+# while keeping the original link validation and launch behaviour.
+sed 's/notify-send -a /notify-send -t 5000 -a /' "$root/reference/original/fdm-add" |
+  cmp - "$root/link-handler/fdm-add"
 
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/flatpak" <<'EOF'
@@ -42,7 +45,8 @@ assert data == {
 }
 PY
 cmp "$home/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
-cmp "$home/.local/bin/fdm-add" "$root/reference/original/fdm-add"
+sed 's/notify-send -a /notify-send -t 5000 -a /' "$root/reference/original/fdm-add" |
+  cmp - "$home/.local/bin/fdm-add"
 python3 - "$root" "$home" "$manifest" "$desktop" <<'PY'
 import pathlib, sys
 root, home, manifest, desktop = map(pathlib.Path, sys.argv[1:])
@@ -124,9 +128,9 @@ printf called >> '$tmp/launcher.log'
 exit 0
 EOF
 chmod +x "$tmp/launcher-bin/flatpak"
-cat > "$tmp/launcher-bin/notify-send" <<'EOF'
+cat > "$tmp/launcher-bin/notify-send" <<EOF
 #!/bin/sh
-exit 0
+printf '%s\\n' "\$@" >> '$tmp/notify.log'
 EOF
 chmod +x "$tmp/launcher-bin/notify-send"
 sed "s|/usr/bin/flatpak|$tmp/launcher-bin/flatpak|" "$root/link-handler/fdm-add" > "$tmp/fdm-add-test"
@@ -139,6 +143,9 @@ for invalid in 'file:///tmp/not-a-download' 'https://example.invalid/a b' "https
   fi
   test ! -e "$tmp/launcher.log"
 done
+# Each rejected link requests a five-second desktop notification timeout.
+test "$(grep -c '^-t$' "$tmp/notify.log")" -eq 3
+test "$(grep -c '^5000$' "$tmp/notify.log")" -eq 3
 
 # Desktop Exec path quoting and escaping, including the regular unquoted path.
 python3 - "$root" "$tmp" "$tmp/bin" <<'PY'
