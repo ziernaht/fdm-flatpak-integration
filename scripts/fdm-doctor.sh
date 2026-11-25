@@ -74,7 +74,7 @@ if [ "$have_flatpak" -eq 1 ]; then
     # --show-permissions prints the permissions in force after app metadata
     # and system-wide and per-user overrides have been merged.
     if permissions=$(flatpak info --show-permissions "$FF_APP" 2>/dev/null) &&
-       printf '%s\n' "$permissions" | grep -Fq "$PROXY_BUS=talk"; then
+       printf '%s\n' "$permissions" | grep -Fxq "$PROXY_BUS=talk"; then
       ok "Firefox may talk to $PROXY_BUS"
     else
       fail "Firefox lacks the D-Bus permission (run: flatpak override --user --talk-name=$PROXY_BUS $FF_APP)"
