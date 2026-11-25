@@ -89,7 +89,7 @@ fi
 grep -F 'xdg-native-messaging-proxy is not installed' "$tmp/noproxy.out" >/dev/null
 
 # Missing preference is only a warning.
-rm "$profile/prefs.js"
+printf 'user_pref("some.other.preference", 1);\n' > "$profile/prefs.js"
 HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/nopref.out"
 grep -F '[WARN]' "$tmp/nopref.out" >/dev/null
 grep -F 'could not confirm widget.use-xdg-desktop-portal.native-messaging-proxy is 2' "$tmp/nopref.out" >/dev/null
