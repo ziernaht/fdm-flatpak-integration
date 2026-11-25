@@ -1,13 +1,21 @@
-name: tests
-on: [push, pull_request]
+name: CI
+
+on:
+  push:
+  pull_request:
+
 jobs:
-  shell-tests:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install ShellCheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - name: Safe integration tests
-        run: sh tests/test.sh
-      - name: ShellCheck
+        with:
+          fetch-depth: 2
+      - name: Install check tools
+        run: sudo apt-get update && sudo apt-get install -y shellcheck desktop-file-utils
+      - name: Run regression tests
+        run: ./tests/test.sh
+      - name: Check shell scripts
         run: shellcheck install.sh native-host/fdm-native-host-wrapper.sh link-handler/fdm-add tests/test.sh
+      - name: Check patch whitespace
+        run: git diff --check HEAD^ HEAD
