@@ -31,7 +31,13 @@ Host proxy: **xdg-native-messaging-proxy**
 
 ## POST limitations
 
-The installed official extension version 3.3.13 was inspected in its XPI. Its Firefox interception path:
+The installed official extension version 3.3.13 was inspected in its XPI, principally `src/js/dldsinterceptmgr.js`:
+
+- `buildRequestDetails` (around lines 474–506) reconstructs POST data.
+- `returnDownload` (around lines 365–414) reissues the captured request through `browser.downloads.download`.
+- `interceptIfRequiredByHeaders` (around lines 609–739) recognises downloadable responses and redirects the intercepted POST.
+
+Its Firefox interception path:
 
 1. Listens to `webRequest.onBeforeRequest` with the `requestBody` extra-info option.
 2. For `POST`, reconstructs data only when `details.requestBody.formData` is available.
