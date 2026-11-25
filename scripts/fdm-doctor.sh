@@ -130,6 +130,7 @@ for profile_root in \
       section=$0
       sub(/^\[/, "", section)
       sub(/\]$/, "", section)
+      if (section ~ /^Install[^]]+$/) install_sections++
       path=""
       relative="1"
       is_default="0"
@@ -145,17 +146,16 @@ for profile_root in \
         else if (key == "IsRelative") relative=value
         else if (key == "Default" && value == "1") is_default="1"
       } else if (section ~ /^Install[^]]+$/) {
-        if (key == "Default" && value != "") {
-          install_count++
-          install_path=value
-        }
+        if (key == "Default" && value != "") install_path=value
       }
     }
     END {
       if (section ~ /^Profile[0-9]+$/) emit_legacy()
-      if (install_count == 1)
+      if (install_sections == 1 && install_path != "")
         printf "install\t%s\n", install_path
-      else if (install_count > 1)
+      else if (install_sections == 1)
+        print "missing-install-default\t"
+      else if (install_sections > 1)
         print "ambiguous-install\t"
       else if (legacy_count == 1)
         printf "legacy\t%s\t%s\n", legacy_relative, legacy_path
@@ -184,7 +184,10 @@ for profile_root in \
       fi
       break ;;
     ambiguous-install"$tab"*)
-      profile_warning="multiple Firefox installation defaults found; cannot identify the Flatpak installation's profile"
+      profile_warning="multiple Firefox installation sections found; cannot identify the Flatpak installation's profile"
+      break ;;
+    missing-install-default"$tab"*)
+      profile_warning="Firefox installation section has no default profile"
       break ;;
     ambiguous-legacy"$tab"*)
       profile_warning="multiple legacy Firefox defaults found; cannot identify the default profile"

@@ -137,6 +137,41 @@ printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n'
 HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/install-default-ok.out"
 grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2 in the default profile' "$tmp/install-default-ok.out" >/dev/null
 
+# A legacy profiles.ini without any [Install...] sections still uses Default=1.
+cp "$profile_root/profiles.ini" "$tmp/profiles-with-install.ini"
+cat > "$profile_root/profiles.ini" <<'EOF'
+[General]
+Version=2
+
+[Profile0]
+Name=legacy-default
+IsRelative=1
+Path=legacy.default
+Default=1
+
+[Profile1]
+Name=flatpak-install-default
+IsRelative=1
+Path=test.default-release
+EOF
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/legacy-default.out"
+grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2 in the default profile' "$tmp/legacy-default.out" >/dev/null
+
+# Multiple installation sections are ambiguous, even if only one has Default.
+cp "$tmp/profiles-with-install.ini" "$profile_root/profiles.ini"
+cat >> "$profile_root/profiles.ini" <<'EOF'
+
+[InstallANOTHERINSTALL]
+Locked=1
+EOF
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/multiple-install-defaults.out"
+grep -F 'multiple Firefox installation sections found' "$tmp/multiple-install-defaults.out" >/dev/null
+if grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2' "$tmp/multiple-install-defaults.out" >/dev/null; then
+  echo 'doctor guessed between multiple Firefox installation sections' >&2
+  exit 1
+fi
+cp "$tmp/profiles-with-install.ini" "$profile_root/profiles.ini"
+
 # Old Firefox fails.
 if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_FF_VERSION=150.0 sh "$root/scripts/fdm-doctor.sh" > "$tmp/old.out"; then
   echo 'doctor accepted an old Firefox' >&2

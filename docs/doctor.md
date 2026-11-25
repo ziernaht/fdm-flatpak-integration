@@ -27,8 +27,9 @@ These checks produce warnings rather than failures:
   is checked in the default profile selected by `profiles.ini`. Firefox 67+
   uses the `Default` path in its `[Install...]` section for each installation;
   the older `ProfileN Default=1` marker is used only when no installation
-  sections exist. If multiple installation defaults are present, the script
-  warns because it cannot safely identify which belongs to this Flatpak.
+  sections exist. If multiple installation sections are present, or the sole
+  section has no `Default` path, the script warns rather than guessing which
+  profile belongs to this Flatpak.
   The script checks the current Flatpak profile location
   (`config/mozilla/firefox`) and the older `.mozilla/firefox` location.
   If the preference is not explicitly recorded as `2`, verify its effective
