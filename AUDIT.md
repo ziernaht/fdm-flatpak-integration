@@ -65,4 +65,4 @@ The project wrapper only launches the bundled native host and forwards the nativ
 
 ## Filesystem and configuration preservation
 
-During runtime testing, the four installed integration files were hash-checked before and after testing and remained unchanged. No Firefox profile, FDM preference, browser permission, or installed integration file was modified as part of the investigation. Test fixtures were hosted locally on loopback.
+During runtime testing, the four installed integration files were hash-checked before and after testing and remained unchanged. No project source file, installed wrapper, native-host manifest, URI helper, or desktop entry was modified during the investigation. Test fixtures were hosted locally on loopback.
