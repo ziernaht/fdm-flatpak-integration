@@ -16,20 +16,23 @@ if any check fails. Warnings do not change the exit status.
 | `flatpak` command | Flatpak is missing |
 | FDM Flatpak and its bundled `wenativehost` | FDM is not installed, or an update moved the native host |
 | Firefox Flatpak and version | Firefox is not installed or older than 157 |
-| Firefox D-Bus permission | The effective Flatpak override does not allow `org.freedesktop.NativeMessagingProxy=talk` (the grant may be user- or system-scoped) |
+| Firefox D-Bus permission | `flatpak info --show-permissions` does not show `org.freedesktop.NativeMessagingProxy=talk` in the effective permissions |
 | Host proxy package | `xdg-native-messaging-proxy` is not installed (checked with `rpm` or `dpkg`) |
 | Manifest | The file is missing, is not valid JSON, or does not list the FDM extension ID |
 | Wrapper | The path in the manifest is not an executable regular file |
 
-These checks only warn, because the result can be wrong on some setups:
+These checks produce warnings rather than failures:
 
 - The Firefox preference `widget.use-xdg-desktop-portal.native-messaging-proxy`
-  is looked up in the Flatpak profile's `prefs.js` and `user.js`. The script
-  checks the current Flatpak profile location (`config/mozilla/firefox`) and
-  also the older `.mozilla/firefox` location. If no explicit value of `2` is
-  recorded, the script cannot determine the effective default from these files
-  alone; verify the value in `about:config`. Firefox writes `prefs.js` when
-  it closes, so a recent preference change may not appear until then.
+  is checked only in the default profile selected by `profiles.ini`, under the
+  current Flatpak profile location (`config/mozilla/firefox`) or the older
+  `.mozilla/firefox` location. If the preference is not explicitly recorded
+  as `2`, verify its effective value in `about:config`; Firefox may also
+  write `prefs.js` only when it closes.
+- If Flatpak cannot report the Firefox version, the version check warns.
+- If neither `rpm` nor `dpkg` is available, the host proxy package cannot be checked.
+- Without `python3`, the script uses a limited manifest fallback and warns
+  that it cannot fully validate the JSON.
 - The `fdm-add` helper is optional and only needed for `fdm-add:` links.
 
 The script never writes files, never edits Firefox or FDM settings, and never

@@ -71,10 +71,10 @@ if [ "$have_flatpak" -eq 1 ]; then
           fail "Firefox $ff_version is too old (need $MIN_FIREFOX or newer)"
         fi ;;
     esac
-    # --show reports the effective override configuration. Checking only the
-    # user scope misses valid grants installed at system scope.
-    if override=$(flatpak override --show "$FF_APP" 2>/dev/null) &&
-       printf '%s\n' "$override" | grep -Fq "$PROXY_BUS=talk"; then
+    # --show-permissions prints the permissions in force after app metadata
+    # and system-wide and per-user overrides have been merged.
+    if permissions=$(flatpak info --show-permissions "$FF_APP" 2>/dev/null) &&
+       printf '%s\n' "$permissions" | grep -Fq "$PROXY_BUS=talk"; then
       ok "Firefox may talk to $PROXY_BUS"
     else
       fail "Firefox lacks the D-Bus permission (run: flatpak override --user --talk-name=$PROXY_BUS $FF_APP)"
@@ -101,26 +101,69 @@ else
 fi
 
 pref_found=0
-profiles_seen=0
-# Current Firefox Flatpak profiles live under config/mozilla/firefox. Keep the
-# older location as a fallback for installations created by older packaging.
+active_profile=
+tab=$(printf '\t')
+# Use profiles.ini to inspect only Firefox's default profile. Searching every
+# directory can report OK because an unused profile has a stale preference.
 for profile_root in \
   "$HOME/.var/app/$FF_APP/config/mozilla/firefox" \
   "$HOME/.var/app/$FF_APP/.mozilla/firefox"; do
-  for prefs in "$profile_root"/*/prefs.js "$profile_root"/*/user.js; do
+  [ -f "$profile_root/profiles.ini" ] || continue
+  profile_info=$(awk -F= '
+    function emit_profile() {
+      if (!found && section ~ /^Profile[0-9]+$/ && is_default == "1" && path != "") {
+        printf "%s\t%s\n", relative, path
+        found=1
+      }
+    }
+    /^\[/ {
+      if (section != "") emit_profile()
+      section=$0
+      sub(/^\[/, "", section)
+      sub(/\]$/, "", section)
+      path=""
+      relative="1"
+      is_default="0"
+      next
+    }
+    section ~ /^Profile[0-9]+$/ {
+      key=$1
+      gsub(/^[ \t]+|[ \t]+$/, "", key)
+      value=$0
+      sub(/^[^=]*=/, "", value)
+      sub(/^[ \t]+/, "", value)
+      sub(/[ \t]+$/, "", value)
+      if (key == "Path") path=value
+      else if (key == "IsRelative") relative=value
+      else if (key == "Default" && value == "1") is_default="1"
+    }
+    END { if (section != "") emit_profile() }
+  ' "$profile_root/profiles.ini")
+  if [ -n "$profile_info" ]; then
+    profile_relative=${profile_info%%"$tab"*}
+    profile_path=${profile_info#*"$tab"}
+    if [ "$profile_relative" = "0" ]; then
+      active_profile=$profile_path
+    else
+      active_profile="$profile_root/$profile_path"
+    fi
+    break
+  fi
+done
+if [ -n "$active_profile" ] && [ -d "$active_profile" ]; then
+  for prefs in "$active_profile/prefs.js" "$active_profile/user.js"; do
     [ -f "$prefs" ] || continue
-    profiles_seen=1
     if grep -Fq "\"$PREF\", 2)" "$prefs"; then
       pref_found=1
     fi
   done
-done
-if [ "$pref_found" -eq 1 ]; then
-  ok "Firefox preference $PREF is set to 2"
-elif [ "$profiles_seen" -eq 1 ]; then
-  warn "could not confirm $PREF is 2 from the profile files (check its effective value in about:config, then restart Firefox)"
+  if [ "$pref_found" -eq 1 ]; then
+    ok "Firefox preference $PREF is set to 2 in the default profile"
+  else
+    warn "could not confirm $PREF is 2 in the default Firefox profile (check its effective value in about:config, then restart Firefox)"
+  fi
 else
-  warn "no Firefox Flatpak profile found; could not check $PREF"
+  warn "could not identify or locate the default Firefox Flatpak profile; could not check $PREF"
 fi
 
 manifest="$HOME/.mozilla/native-messaging-hosts/$HOST_NAME.json"
@@ -129,6 +172,7 @@ if [ ! -f "$manifest" ]; then
 else
   ok "manifest present: $manifest"
   host_path=
+  manifest_usable=0
   if command -v python3 >/dev/null 2>&1; then
     rc=0
     host_path=$(python3 -I - "$manifest" "$EXT_ID" 2>/dev/null <<'PY'
@@ -143,7 +187,9 @@ sys.exit(0 if sys.argv[2] in data.get("allowed_extensions", []) else 3)
 PY
 ) || rc=$?
     case "$rc" in
-      0) ok "manifest is valid JSON and lists $EXT_ID" ;;
+      0)
+        ok "manifest is valid JSON and lists $EXT_ID"
+        manifest_usable=1 ;;
       2) fail "manifest is not valid JSON" ;;
       3) fail "manifest does not list the extension $EXT_ID" ;;
       *) fail "manifest could not be checked" ;;
@@ -153,16 +199,19 @@ PY
     host_path=$(sed -n 's/^[[:space:]]*"path":[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)
     if grep -Fq "\"$EXT_ID\"" "$manifest"; then
       ok "manifest lists $EXT_ID"
+      manifest_usable=1
     else
       fail "manifest does not list the extension $EXT_ID"
     fi
   fi
-  if [ -z "$host_path" ]; then
-    fail 'manifest has no wrapper path'
-  elif [ -f "$host_path" ] && [ -x "$host_path" ]; then
-    ok "wrapper exists and is executable: $host_path"
-  else
-    fail "wrapper missing, not a regular file, or not executable: $host_path"
+  if [ "$manifest_usable" -eq 1 ]; then
+    if [ -z "$host_path" ]; then
+      fail 'manifest has no wrapper path'
+    elif [ -f "$host_path" ] && [ -x "$host_path" ]; then
+      ok "wrapper exists and is executable: $host_path"
+    else
+      fail "wrapper missing, not a regular file, or not executable: $host_path"
+    fi
   fi
 fi
 

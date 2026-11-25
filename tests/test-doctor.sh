@@ -16,19 +16,20 @@ cat > "$tmp/bin/flatpak" <<'EOF'
 #!/bin/sh
 case "$1" in
   info)
+    if [ "$2" = --show-permissions ]; then
+      # This fake represents the merged output from Flatpak's permission query.
+      case "${FAKE_PERMISSION_STATE:-system}" in
+        system|user|both)
+          printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=talk\n' ;;
+        blocked|none)
+          printf '[Session Bus Policy]\n' ;;
+        *) exit 98 ;;
+      esac
+      exit 0
+    fi
     [ "${FAKE_NO_FDM:-}" = 1 ] && [ "$2" = org.freedownloadmanager.Manager ] && exit 1
     [ "${FAKE_NO_FIREFOX:-}" = 1 ] && [ "$2" = org.mozilla.firefox ] && exit 1
     [ "$2" = org.mozilla.firefox ] && printf '          ID: org.mozilla.firefox\n     Version: %s\n' "${FAKE_FF_VERSION:-161.0}"
-    exit 0 ;;
-  override)
-    # The effective view includes a system-scope grant; the user-only view is empty.
-    if [ "$2" = --user ]; then
-      printf '[Session Bus Policy]\n'
-    elif [ "${FAKE_NO_PERMISSION:-}" != 1 ]; then
-      printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=talk\n'
-    else
-      printf '[Session Bus Policy]\n'
-    fi
     exit 0 ;;
   run) [ "${FAKE_NO_HOST:-}" != 1 ]; exit $? ;;
   *) exit 99 ;;
@@ -55,8 +56,25 @@ cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.js
   "allowed_extensions": ["fdm_ffext2@freedownloadmanager.org"]
 }
 EOF
-profile="$home/.var/app/org.mozilla.firefox/config/mozilla/firefox/test.default-release"
-mkdir -p "$profile"
+profile_root="$home/.var/app/org.mozilla.firefox/config/mozilla/firefox"
+profile="$profile_root/test.default-release"
+unused_profile="$profile_root/unused.profile"
+mkdir -p "$profile" "$unused_profile"
+cat > "$profile_root/profiles.ini" <<'EOF'
+[General]
+Version=2
+
+[Profile0]
+Name=default-release
+IsRelative=1
+Path=test.default-release
+Default=1
+
+[Profile1]
+Name=unused
+IsRelative=1
+Path=unused.profile
+EOF
 printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$profile/prefs.js"
 
 # Fully configured: exits 0 with no failures.
@@ -67,12 +85,16 @@ if grep -F '[FAIL]' "$tmp/good.out" >/dev/null; then
   exit 1
 fi
 
-# The doctor must inspect the effective permission, not only user overrides.
-if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_NO_PERMISSION=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/nopermission.out"; then
-  echo 'doctor accepted a missing D-Bus permission' >&2
+# Both system-only and user-only grants appear in the effective permission output.
+HOME="$home" PATH="$tmp/bin:$PATH" FAKE_PERMISSION_STATE=user sh "$root/scripts/fdm-doctor.sh" > "$tmp/userpermission.out"
+grep -F 'Firefox may talk to org.freedesktop.NativeMessagingProxy' "$tmp/userpermission.out" >/dev/null
+
+# A user-level block must override a system-level grant in the effective output.
+if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_PERMISSION_STATE=blocked sh "$root/scripts/fdm-doctor.sh" > "$tmp/blockedpermission.out"; then
+  echo 'doctor accepted a user-level block of the D-Bus permission' >&2
   exit 1
 fi
-grep -F 'lacks the D-Bus permission' "$tmp/nopermission.out" >/dev/null
+grep -F 'lacks the D-Bus permission' "$tmp/blockedpermission.out" >/dev/null
 
 # An FDM update that removes or moves the native host must be reported.
 if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_NO_HOST=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/nohost.out"; then
@@ -88,11 +110,16 @@ if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_NO_PROXY=1 sh "$root/scripts/fdm-doct
 fi
 grep -F 'xdg-native-messaging-proxy is not installed' "$tmp/noproxy.out" >/dev/null
 
-# Missing preference is only a warning.
+# A stale preference in an unused profile must not produce a false OK.
 printf 'user_pref("some.other.preference", 1);\n' > "$profile/prefs.js"
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$unused_profile/prefs.js"
 HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/nopref.out"
 grep -F '[WARN]' "$tmp/nopref.out" >/dev/null
-grep -F 'could not confirm widget.use-xdg-desktop-portal.native-messaging-proxy is 2' "$tmp/nopref.out" >/dev/null
+grep -F 'could not confirm widget.use-xdg-desktop-portal.native-messaging-proxy is 2 in the default Firefox profile' "$tmp/nopref.out" >/dev/null
+if grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-proxy is set to 2' "$tmp/nopref.out" >/dev/null; then
+  echo 'doctor accepted a preference from an unused Firefox profile' >&2
+  exit 1
+fi
 
 # Old Firefox fails.
 if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_FF_VERSION=150.0 sh "$root/scripts/fdm-doctor.sh" > "$tmp/old.out"; then
@@ -131,6 +158,10 @@ if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/i
   exit 1
 fi
 grep -F 'manifest is not valid JSON' "$tmp/invalidjson.out" >/dev/null
+if grep -F 'manifest has no wrapper path' "$tmp/invalidjson.out" >/dev/null; then
+  echo 'doctor reported a secondary missing-wrapper failure for invalid JSON' >&2
+  exit 1
+fi
 
 cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json" <<EOF
 {
