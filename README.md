@@ -44,7 +44,7 @@ Each command should show information about the app. If either says the applicati
 
 ## Set up the host proxy
 
-This setup is separate from the FDM integration installer. Install the host package once per system. The Firefox permission and preference are per Linux user, so repeat steps 2–3 for each account that uses Firefox. If you have already configured the proxy and another native-messaging extension works in Firefox, you can skip to [Install](#install).
+This setup is separate from the FDM integration installer. Install the host package once per system. The Firefox permission and preference are per Linux user, so repeat steps 2–3 for each account that uses Firefox. If you have already installed **xdg-native-messaging-proxy**, granted Firefox the D-Bus permission below, and set the Firefox preference to **2**, skip to [Install](#install).
 
 > [!WARNING]
 > The proxy is security-sensitive. It gives Firefox access to host-side native-messaging hosts that are available to the proxy, not just FDM. A native-messaging host runs outside Firefox's Flatpak sandbox. Only enable this if you understand and accept that trust boundary. Read the [proxy project's security notes](https://github.com/flatpak/xdg-native-messaging-proxy#security). Do **not** grant Firefox broad filesystem access or unrestricted D-Bus access as a workaround.
@@ -70,9 +70,9 @@ rpm-ostree install xdg-native-messaging-proxy
 
 When the new deployment has been created, **restart your computer** to apply it. Package layering is a system-level change on Fedora Atomic desktops; see the [Bazzite package-layering notes](https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/) before proceeding. If the package cannot be found for your release, do not download a random build; check your distribution's package guidance.
 
-**Regular Fedora Workstation**
+**Fedora Workstation (Fedora 44 or newer releases that provide the package)**
 
-Install the package from Fedora's repositories:
+The package is available in the Fedora 44 and 45 repositories. Check that your release provides it, then install it from Fedora's repositories:
 
 ~~~sh
 sudo dnf install xdg-native-messaging-proxy
