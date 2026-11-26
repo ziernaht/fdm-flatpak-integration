@@ -1,0 +1,12 @@
+[Unit]
+Description=Close Free Download Manager notifications after 5 seconds
+
+[Service]
+ExecStart=%h/.local/bin/fdm-notify-close
+Restart=on-failure
+RestartSec=5
+MemoryMax=64M
+Nice=10
+
+[Install]
+WantedBy=default.target

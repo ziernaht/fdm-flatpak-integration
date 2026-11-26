@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""Close Free Download Manager notifications after 5 seconds (event driven, no polling)."""
+import sys
+from gi.repository import Gio, GLib
+
+APP = "Free Download Manager"
+DELAY_MS = 5000
+NAME = "org.freedesktop.Notifications"
+PATH = "/org/freedesktop/Notifications"
+
+loop = GLib.MainLoop()
+sender_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+monitor = Gio.DBusConnection.new_for_address_sync(
+    address,
+    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+    | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+    None, None)
+pending = {}  # (caller, serial) of a Notify call from FDM
+timers = {}   # notification id -> timer
+
+
+def close(nid):
+    timers.pop(nid, None)
+    sender_bus.call(NAME, PATH, NAME, "CloseNotification",
+                    GLib.Variant("(u)", (nid,)), None,
+                    Gio.DBusCallFlags.NONE, 2000, None, None)
+    print(f"closed FDM notification {nid}", flush=True)
+    return False
+
+
+def schedule(nid):
+    if nid in timers:
+        GLib.source_remove(timers[nid])
+    timers[nid] = GLib.timeout_add(DELAY_MS, close, nid)
+    return False
+
+
+def on_message(conn, msg, incoming):
+    kind = msg.get_message_type()
+    if kind == Gio.DBusMessageType.METHOD_CALL and msg.get_member() == "Notify":
+        body = msg.get_body()
+        if body is not None and body.get_child_value(0).get_string() == APP:
+            if len(pending) > 100:
+                pending.clear()
+            pending[(msg.get_sender(), msg.get_serial())] = True
+    elif kind == Gio.DBusMessageType.METHOD_RETURN:
+        if pending.pop((msg.get_destination(), msg.get_reply_serial()), None):
+            GLib.idle_add(schedule, msg.get_body().get_child_value(0).get_uint32())
+    return None  # a monitor must never answer
+
+
+monitor.connect("closed", lambda *_: loop.quit())
+rules = [
+    f"type='method_call',interface='{NAME}',member='Notify',arg0='{APP}'",
+    f"type='method_return',sender='{NAME}'",
+]
+monitor.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                  "org.freedesktop.DBus.Monitoring", "BecomeMonitor",
+                  GLib.Variant("(asu)", (rules, 0)), None,
+                  Gio.DBusCallFlags.NONE, 5000, None)
+# added only now, so that it cannot swallow the reply to BecomeMonitor
+monitor.add_filter(on_message)
+print("watching FDM notifications", flush=True)
+loop.run()
+sys.exit(1)  # lost the bus: let systemd restart us
