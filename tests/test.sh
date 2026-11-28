@@ -12,10 +12,16 @@ for script in "$root/install.sh" "$root/native-host/fdm-native-host-wrapper.sh" 
   sh -n "$script"
 done
 cmp "$root/native-host/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
-# The active helper intentionally adds a bounded five-second rejection notice
-# while keeping the original link validation and launch behaviour.
-sed 's/notify-send -a /notify-send -t 5000 -a /' "$root/reference/original/fdm-add" |
-  cmp - "$root/link-handler/fdm-add"
+# Every earlier fdm-add must stay recognisable so that --apply can upgrade it.
+# The original snapshot is the oldest; its hash must be in the legacy list,
+# and the current helper must not be.
+original_helper_hash=$(sha256sum < "$root/reference/original/fdm-add" | cut -d' ' -f1)
+grep -Fx "$original_helper_hash" "$root/install.sh" >/dev/null
+current_helper_hash=$(sha256sum < "$root/link-handler/fdm-add" | cut -d' ' -f1)
+if grep -Fx "$current_helper_hash" "$root/install.sh" >/dev/null; then
+  echo 'the current fdm-add hash must not be listed as a legacy version' >&2
+  exit 1
+fi
 
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/flatpak" <<'EOF'
@@ -45,8 +51,7 @@ assert data == {
 }
 PY
 cmp "$home/fdm-native-host-wrapper.sh" "$root/reference/original/fdm-native-host-wrapper.sh"
-sed 's/notify-send -a /notify-send -t 5000 -a /' "$root/reference/original/fdm-add" |
-  cmp - "$home/.local/bin/fdm-add"
+cmp "$root/link-handler/fdm-add" "$home/.local/bin/fdm-add"
 python3 - "$root" "$home" "$manifest" "$desktop" <<'PY'
 import pathlib, sys
 root, home, manifest, desktop = map(pathlib.Path, sys.argv[1:])
@@ -143,8 +148,8 @@ for which in target parent; do
   fi
 done
 
-# Invalid inputs are rejected before any launcher can execute. No accepted URL
-# is ever passed to this helper during tests.
+# Invalid inputs are rejected before any launcher can execute. Accepted URLs
+# only ever reach a fake flatpak that records its arguments.
 mkdir -p "$tmp/launcher-bin"
 cat > "$tmp/launcher-bin/flatpak" <<EOF
 #!/bin/sh
@@ -160,16 +165,48 @@ chmod +x "$tmp/launcher-bin/notify-send"
 sed "s|/usr/bin/flatpak|$tmp/launcher-bin/flatpak|" "$root/link-handler/fdm-add" > "$tmp/fdm-add-test"
 chmod +x "$tmp/fdm-add-test"
 tab=$(printf '\t')
-for invalid in 'file:///tmp/not-a-download' 'https://example.invalid/a b' "https://example.invalid/a${tab}tab"; do
+rejected=0
+for invalid in 'file:///tmp/not-a-download' 'https://example.invalid/a b' "https://example.invalid/a${tab}tab" \
+    '' 'http://' 'https:///no-host' 'ftp://' 'magnet:' 'magnet:xt=urn:btih:abc' \
+    'fdm-add://https://example.invalid/x' 'javascript:alert(1)'; do
   if PATH="$tmp/launcher-bin:$PATH" "$tmp/fdm-add-test" "$invalid" >/dev/null 2>&1; then
     echo "invalid URL unexpectedly accepted: $invalid" >&2
     exit 1
   fi
   test ! -e "$tmp/launcher.log"
+  rejected=$((rejected + 1))
 done
 # Each rejected link requests a five-second desktop notification timeout.
-test "$(grep -c '^-t$' "$tmp/notify.log")" -eq 3
-test "$(grep -c '^5000$' "$tmp/notify.log")" -eq 3
+test "$(grep -c '^-t$' "$tmp/notify.log")" -eq "$rejected"
+test "$(grep -c '^5000$' "$tmp/notify.log")" -eq "$rejected"
+
+# Accepted links reach flatpak as exactly one final URL argument. Schemes are
+# case-insensitive. Wayland is forced only inside a Wayland session, and the
+# architecture is left to Flatpak.
+cat > "$tmp/launcher-bin/flatpak" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$@" > '$tmp/launch-args'
+EOF
+for valid in 'https://example.invalid/file.iso' 'HTTPS://example.invalid/file.iso' \
+    'fdm-add:http://example.invalid/a?b=c' 'ftp://example.invalid/pub/x' \
+    'magnet:?xt=urn:btih:abc' 'Magnet:?xt=urn:btih:abc' 'https://example.invalid/caf%C3%A9'; do
+  rm -f "$tmp/launch-args"
+  PATH="$tmp/launcher-bin:$PATH" WAYLAND_DISPLAY=wayland-0 "$tmp/fdm-add-test" "$valid"
+  test "$(tail -n 1 "$tmp/launch-args")" = "${valid#fdm-add:}"
+  test "$(sed -n '$=' "$tmp/launch-args")" -eq 6
+  grep -Fx -- '--env=QT_QPA_PLATFORM=wayland' "$tmp/launch-args" >/dev/null
+  if grep -- '--arch' "$tmp/launch-args" >/dev/null; then
+    echo 'fdm-add pinned an architecture' >&2
+    exit 1
+  fi
+done
+rm -f "$tmp/launch-args"
+env -u WAYLAND_DISPLAY PATH="$tmp/launcher-bin:$PATH" "$tmp/fdm-add-test" 'https://example.invalid/x'
+test "$(tail -n 1 "$tmp/launch-args")" = 'https://example.invalid/x'
+if grep -F 'QT_QPA_PLATFORM' "$tmp/launch-args" >/dev/null; then
+  echo 'fdm-add forced Wayland outside a Wayland session' >&2
+  exit 1
+fi
 
 # Desktop Exec path quoting and escaping, including the regular unquoted path.
 python3 - "$root" "$tmp" "$tmp/bin" <<'PY'
@@ -215,6 +252,90 @@ test ! -e "$unhome/fdm-native-host-wrapper.sh"
 test ! -e "$unhome/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
 test ! -e "$unhome/.local/share/applications/fdm-add.desktop"
 test "$(cat "$unhome/.local/bin/fdm-add")" = user-edit
+
+# Upgrade path: an fdm-add from an earlier project version is previewed as an
+# upgrade, replaced by --apply, and removed by --uninstall.
+uphome="$tmp/upgrade-home"
+mkdir -p "$uphome"
+HOME="$uphome" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply >/dev/null
+cp "$root/reference/original/fdm-add" "$uphome/.local/bin/fdm-add"
+chmod 644 "$uphome/.local/bin/fdm-add"
+HOME="$uphome" sh "$root/install.sh" > "$tmp/upgrade-preview"
+grep -F "upgrade older project version: $uphome/.local/bin/fdm-add" "$tmp/upgrade-preview" >/dev/null
+cmp "$root/reference/original/fdm-add" "$uphome/.local/bin/fdm-add"
+HOME="$uphome" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply > "$tmp/upgrade-apply"
+cmp "$root/link-handler/fdm-add" "$uphome/.local/bin/fdm-add"
+test -x "$uphome/.local/bin/fdm-add"
+test -z "$(find "$uphome/.local/bin" -name '.fdm-flatpak-install.*')"
+cp "$root/reference/original/fdm-add" "$uphome/.local/bin/fdm-add"
+HOME="$uphome" sh "$root/install.sh" --uninstall > "$tmp/upgrade-uninstall"
+grep -F 'remove older project version' "$tmp/upgrade-uninstall" >/dev/null
+test ! -e "$uphome/.local/bin/fdm-add"
+test ! -e "$uphome/fdm-native-host-wrapper.sh"
+
+# Every conflict is reported in one run, in preview and apply, and nothing is
+# written.
+multi_home="$tmp/multi-conflict-home"
+mkdir -p "$multi_home/.local/bin" "$multi_home/.local/share/applications"
+printf user-owned > "$multi_home/.local/bin/fdm-add"
+printf user-owned > "$multi_home/.local/share/applications/fdm-add.desktop"
+for run_mode in --preview --apply; do
+  if [ "$run_mode" = --preview ]; then set --; else set -- "$run_mode"; fi
+  if HOME="$multi_home" PATH="$tmp/bin:$PATH" sh "$root/install.sh" "$@" > "$tmp/multi.out" 2> "$tmp/multi.err"; then
+    echo 'installer accepted conflicting files' >&2
+    exit 1
+  fi
+  test "$(grep -c 'refusing to overwrite differing file' "$tmp/multi.err")" -eq 2
+  grep -F '2 problem(s) found; no files were changed.' "$tmp/multi.err" >/dev/null
+  test ! -e "$multi_home/fdm-native-host-wrapper.sh"
+done
+
+# --apply checks prerequisites before printing any planned change.
+mkdir -p "$tmp/no-fdm-bin"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/no-fdm-bin/flatpak"
+chmod +x "$tmp/no-fdm-bin/flatpak"
+prereq_home="$tmp/prereq-home"
+mkdir -p "$prereq_home"
+if HOME="$prereq_home" PATH="$tmp/no-fdm-bin:$PATH" sh "$root/install.sh" --apply > "$tmp/prereq.out" 2> "$tmp/prereq.err"; then
+  echo 'installer ignored a missing FDM Flatpak' >&2
+  exit 1
+fi
+test ! -s "$tmp/prereq.out"
+grep -F 'FDM Flatpak org.freedownloadmanager.Manager is not installed' "$tmp/prereq.err" >/dev/null
+test ! -e "$prereq_home/fdm-native-host-wrapper.sh"
+
+# A symlink above HOME (Fedora Atomic: /home -> /var/home) is accepted, but a
+# symlinked HOME itself is still rejected.
+mkdir -p "$tmp/var-home/user"
+ln -s "$tmp/var-home" "$tmp/home-link"
+HOME="$tmp/home-link/user" PATH="$tmp/bin:$PATH" sh "$root/install.sh" --apply >/dev/null
+test -f "$tmp/var-home/user/.local/bin/fdm-add"
+grep -F "\"path\": \"$tmp/home-link/user/fdm-native-host-wrapper.sh\"" \
+  "$tmp/var-home/user/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json" >/dev/null
+mkdir -p "$tmp/real-home"
+ln -s "$tmp/real-home" "$tmp/linked-home"
+if HOME="$tmp/linked-home" PATH="$tmp/bin:$PATH" sh "$root/install.sh" >/dev/null 2>&1; then
+  echo 'installer accepted a symlinked HOME' >&2
+  exit 1
+fi
+
+# Non-ASCII (UTF-8) home folders work.
+python3 - "$root" "$tmp" "$tmp/bin" <<'PY'
+import json, os, shutil, subprocess, sys
+root, tmp, fakebin = sys.argv[1:]
+home = os.path.join(tmp, "Jörg Müller 日本")
+os.makedirs(home)
+subprocess.run(["sh", os.path.join(root, "install.sh"), "--apply"], check=True, stdout=subprocess.DEVNULL,
+               env={**os.environ, "HOME": home, "PATH": fakebin + ":" + os.environ["PATH"]})
+manifest = os.path.join(home, ".mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json")
+with open(manifest, encoding="utf-8") as f:
+    assert json.load(f)["path"] == os.path.join(home, "fdm-native-host-wrapper.sh")
+desktop = os.path.join(home, ".local/share/applications/fdm-add.desktop")
+exec_line = next(l for l in open(desktop, encoding="utf-8") if l.startswith("Exec="))
+assert exec_line == f'Exec="{home}/.local/bin/fdm-add" %u\n', exec_line
+if shutil.which("desktop-file-validate"):
+    subprocess.run(["desktop-file-validate", desktop], check=True)
+PY
 
 bad_home="$tmp/home
 with newline"
