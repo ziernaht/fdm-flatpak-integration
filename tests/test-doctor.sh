@@ -14,6 +14,10 @@ sh -n "$root/scripts/fdm-doctor.sh"
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/flatpak" <<'EOF'
 #!/bin/sh
+[ -n "${FAKE_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_CALL_LOG"
+# Real flatpak translates its labels; the doctor must ask for LC_ALL=C.
+version_label=Version
+[ "${LC_ALL:-}" = C ] || version_label=Versión
 case "$1" in
   info)
     if [ "$2" = --show-permissions ]; then
@@ -21,6 +25,8 @@ case "$1" in
       case "${FAKE_PERMISSION_STATE:-system}" in
         system|user|both)
           printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=talk\n' ;;
+        own)
+          printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=own\n' ;;
         blocked|none)
           printf '[Session Bus Policy]\n' ;;
         *) exit 98 ;;
@@ -29,7 +35,7 @@ case "$1" in
     fi
     [ "${FAKE_NO_FDM:-}" = 1 ] && [ "$2" = org.freedownloadmanager.Manager ] && exit 1
     [ "${FAKE_NO_FIREFOX:-}" = 1 ] && [ "$2" = org.mozilla.firefox ] && exit 1
-    [ "$2" = org.mozilla.firefox ] && printf '          ID: org.mozilla.firefox\n     Version: %s\n' "${FAKE_FF_VERSION:-161.0}"
+    [ "$2" = org.mozilla.firefox ] && printf '          ID: org.mozilla.firefox\n     %s: %s\n' "$version_label" "${FAKE_FF_VERSION:-161.0}"
     exit 0 ;;
   run) [ "${FAKE_NO_HOST:-}" != 1 ]; exit $? ;;
   *) exit 99 ;;
@@ -37,9 +43,17 @@ esac
 EOF
 cat > "$tmp/bin/rpm" <<'EOF'
 #!/bin/sh
-[ "${FAKE_NO_PROXY:-}" != 1 ]
+[ "${FAKE_NO_PROXY:-}" != 1 ] && [ "${FAKE_RPM_EMPTY:-}" != 1 ]
 EOF
 chmod +x "$tmp/bin/flatpak" "$tmp/bin/rpm"
+# A second PATH entry with dpkg, for hosts where rpm exists but is not the
+# system package manager.
+mkdir -p "$tmp/dpkg-bin"
+cat > "$tmp/dpkg-bin/dpkg" <<'EOF'
+#!/bin/sh
+[ "${FAKE_NO_PROXY:-}" != 1 ]
+EOF
+chmod +x "$tmp/dpkg-bin/dpkg"
 
 home="$tmp/home"
 mkdir -p "$home"
@@ -171,6 +185,41 @@ if grep -F 'Firefox preference widget.use-xdg-desktop-portal.native-messaging-pr
   exit 1
 fi
 cp "$tmp/profiles-with-install.ini" "$profile_root/profiles.ini"
+
+# The Firefox version is read with LC_ALL=C, so translated labels do not hide it,
+# and Firefox needs only two flatpak queries (info + permissions).
+HOME="$home" PATH="$tmp/bin:$PATH" LANG=de_DE.UTF-8 FAKE_CALL_LOG="$tmp/calls" sh "$root/scripts/fdm-doctor.sh" > "$tmp/locale.out"
+grep -F 'Firefox 161.0 (need 157 or newer)' "$tmp/locale.out" >/dev/null
+test "$(grep -c 'org.mozilla.firefox' "$tmp/calls")" -eq 2
+
+# "own" includes "talk".
+HOME="$home" PATH="$tmp/bin:$PATH" FAKE_PERMISSION_STATE=own sh "$root/scripts/fdm-doctor.sh" > "$tmp/own.out"
+grep -F 'Firefox may talk to org.freedesktop.NativeMessagingProxy' "$tmp/own.out" >/dev/null
+
+# rpm present but without the package, dpkg has it: not a failure.
+HOME="$home" PATH="$tmp/bin:$tmp/dpkg-bin:$PATH" FAKE_RPM_EMPTY=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/dpkg.out"
+grep -F '[ OK ]   xdg-native-messaging-proxy installed on the host' "$tmp/dpkg.out" >/dev/null
+if HOME="$home" PATH="$tmp/bin:$tmp/dpkg-bin:$PATH" FAKE_NO_PROXY=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/nodpkg.out"; then
+  echo 'doctor accepted a proxy package missing from both rpm and dpkg' >&2
+  exit 1
+fi
+
+# user.js overrides prefs.js, the last assignment in a file wins, and an
+# explicit 0 is a failure rather than a warning.
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 0);\n' > "$profile/user.js"
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/userjs.out"; then
+  echo 'doctor ignored a user.js value of 0 that overrides prefs.js' >&2
+  exit 1
+fi
+grep -F 'is 0 (disabled) in user.js' "$tmp/userjs.out" >/dev/null
+rm "$profile/user.js"
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 0);\nuser_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$profile/prefs.js"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/lastwins.out"
+grep -F 'is set to 2 in the default profile' "$tmp/lastwins.out" >/dev/null
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 1);\n' > "$profile/prefs.js"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/always.out"
+grep -F 'is 1 (always use the proxy)' "$tmp/always.out" >/dev/null
+printf 'user_pref("widget.use-xdg-desktop-portal.native-messaging-proxy", 2);\n' > "$profile/prefs.js"
 
 # Old Firefox fails.
 if HOME="$home" PATH="$tmp/bin:$PATH" FAKE_FF_VERSION=150.0 sh "$root/scripts/fdm-doctor.sh" > "$tmp/old.out"; then
