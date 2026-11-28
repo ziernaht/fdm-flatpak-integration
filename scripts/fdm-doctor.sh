@@ -58,9 +58,11 @@ if [ "$have_flatpak" -eq 1 ]; then
     fail "FDM Flatpak not installed ($FDM_APP)"
   fi
 
-  if flatpak info "$FF_APP" >/dev/null 2>&1; then
+  # One query serves both the presence and version checks. LC_ALL=C keeps the
+  # "Version:" label untranslated.
+  if ff_info=$(LC_ALL=C flatpak info "$FF_APP" 2>/dev/null); then
     ok "Firefox Flatpak installed ($FF_APP)"
-    ff_version=$(flatpak info "$FF_APP" 2>/dev/null | sed -n 's/^[[:space:]]*Version:[[:space:]]*//p' | head -n 1)
+    ff_version=$(printf '%s\n' "$ff_info" | sed -n 's/^[[:space:]]*Version:[[:space:]]*//p' | head -n 1)
     ff_major=${ff_version%%.*}
     case "$ff_major" in
       ''|*[!0-9]*) warn "could not read the Firefox version (need $MIN_FIREFOX or newer)" ;;
@@ -73,8 +75,9 @@ if [ "$have_flatpak" -eq 1 ]; then
     esac
     # --show-permissions prints the permissions in force after app metadata
     # and system-wide and per-user overrides have been merged.
-    if permissions=$(flatpak info --show-permissions "$FF_APP" 2>/dev/null) &&
-       printf '%s\n' "$permissions" | grep -Fxq "$PROXY_BUS=talk"; then
+    # "own" includes "talk", so either level is sufficient.
+    if permissions=$(LC_ALL=C flatpak info --show-permissions "$FF_APP" 2>/dev/null) &&
+       printf '%s\n' "$permissions" | grep -Fx -e "$PROXY_BUS=talk" -e "$PROXY_BUS=own" >/dev/null; then
       ok "Firefox may talk to $PROXY_BUS"
     else
       fail "Firefox lacks the D-Bus permission (run: flatpak override --user --talk-name=$PROXY_BUS $FF_APP)"
@@ -84,18 +87,22 @@ if [ "$have_flatpak" -eq 1 ]; then
   fi
 fi
 
+# Ask every available package manager: a Debian host can have the rpm tool
+# installed without using it for system packages, and vice versa.
+have_pkg_tool=0
+proxy_installed=0
 if command -v rpm >/dev/null 2>&1; then
-  if rpm -q "$PROXY_PKG" >/dev/null 2>&1; then
-    ok "$PROXY_PKG installed on the host"
-  else
-    fail "$PROXY_PKG is not installed on the host (see the README, 'Set up the host proxy')"
-  fi
-elif command -v dpkg >/dev/null 2>&1; then
-  if dpkg -s "$PROXY_PKG" >/dev/null 2>&1; then
-    ok "$PROXY_PKG installed on the host"
-  else
-    fail "$PROXY_PKG is not installed on the host"
-  fi
+  have_pkg_tool=1
+  rpm -q "$PROXY_PKG" >/dev/null 2>&1 && proxy_installed=1
+fi
+if [ "$proxy_installed" -eq 0 ] && command -v dpkg >/dev/null 2>&1; then
+  have_pkg_tool=1
+  dpkg -s "$PROXY_PKG" >/dev/null 2>&1 && proxy_installed=1
+fi
+if [ "$proxy_installed" -eq 1 ]; then
+  ok "$PROXY_PKG installed on the host"
+elif [ "$have_pkg_tool" -eq 1 ]; then
+  fail "$PROXY_PKG is not installed on the host (see the README, 'Set up the host proxy')"
 else
   warn "cannot check whether $PROXY_PKG is installed (no rpm or dpkg)"
 fi
@@ -200,14 +207,33 @@ done
 if [ -n "$profile_warning" ]; then
   warn "$profile_warning; could not check $PREF"
 elif [ -n "$active_profile" ] && [ -d "$active_profile" ]; then
-  for prefs in "$active_profile/prefs.js" "$active_profile/user.js"; do
+  # Firefox applies user.js after prefs.js, so a value in user.js wins. Within
+  # one file the last assignment wins.
+  pref_value=
+  pref_source=
+  for prefs in "$active_profile/user.js" "$active_profile/prefs.js"; do
     [ -f "$prefs" ] || continue
-    if grep -Fq "\"$PREF\", 2)" "$prefs"; then
-      pref_found=1
+    pref_value=$(grep -F "\"$PREF\"" "$prefs" |
+      sed -n 's/^[[:space:]]*user_pref([[:space:]]*"[^"]*"[[:space:]]*,[[:space:]]*\([^)[:space:]]*\)[[:space:]]*).*/\1/p' |
+      tail -n 1)
+    if [ -n "$pref_value" ]; then
+      pref_source=${prefs##*/}
+      break
     fi
   done
+  # Like the other widget.use-xdg-desktop-portal.* preferences:
+  # 0 = never, 1 = always, 2 = auto-detect (recommended).
+  [ "$pref_value" = 2 ] && pref_found=1
+  pref_fix='set it to 2 in about:config, then restart Firefox'
+  [ "$pref_source" = user.js ] && pref_fix='change or remove the line in user.js, then restart Firefox'
   if [ "$pref_found" -eq 1 ]; then
     ok "Firefox preference $PREF is set to 2 in the default profile"
+  elif [ "$pref_value" = 1 ]; then
+    ok "Firefox preference $PREF is 1 (always use the proxy) in the default profile; 2 (auto-detect) is recommended"
+  elif [ "$pref_value" = 0 ]; then
+    fail "Firefox preference $PREF is 0 (disabled) in $pref_source of the default profile ($pref_fix)"
+  elif [ -n "$pref_value" ]; then
+    warn "Firefox preference $PREF has an unexpected value ($pref_value) in $pref_source of the default profile ($pref_fix)"
   else
     warn "could not confirm $PREF is 2 in the default Firefox profile (check its effective value in about:config, then restart Firefox)"
   fi
