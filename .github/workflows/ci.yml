@@ -19,13 +19,14 @@ jobs:
         with:
           fetch-depth: 2
       - name: Install check tools
-        run: sudo apt-get update && sudo apt-get install -y shellcheck desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y shellcheck desktop-file-utils dbus libglib2.0-bin python3-gi
       - name: Run regression tests
         run: |
-          ./tests/test.sh
+          sh ./tests/test.sh
           sh ./tests/test-doctor.sh
+          FDM_NOTIFY_TEST_REQUIRED=1 PYTHON=/usr/bin/python3 sh ./tests/test-notify-close.sh
       - name: Check shell scripts
-        run: shellcheck install.sh native-host/fdm-native-host-wrapper.sh link-handler/fdm-add scripts/fdm-doctor.sh tests/test.sh tests/test-doctor.sh
+        run: shellcheck install.sh native-host/fdm-native-host-wrapper.sh link-handler/fdm-add scripts/fdm-doctor.sh tests/test.sh tests/test-doctor.sh tests/test-notify-close.sh
       - name: Check patch whitespace
         run: |
           if git rev-parse --verify --quiet HEAD^ >/dev/null; then

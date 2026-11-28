@@ -3,7 +3,11 @@
 url="${1#fdm-add:}"
 case "$url" in
   *[[:space:][:cntrl:]]*) reason="whitespace or control characters" ;;
-  http://*|https://*|ftp://*|magnet:*) reason= ;;
+  # Schemes are case-insensitive (RFC 3986). A host is required after "//",
+  # and a magnet link needs a query ("magnet:?...").
+  [Hh][Tt][Tt][Pp]://[!/]*|[Hh][Tt][Tt][Pp][Ss]://[!/]*|[Ff][Tt][Pp]://[!/]*) reason= ;;
+  [Mm][Aa][Gg][Nn][Ee][Tt]:\??*) reason= ;;
+  [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*|[Ff][Tt][Pp]://*|[Mm][Aa][Gg][Nn][Ee][Tt]:*) reason="malformed link" ;;
   *) reason="unsupported scheme" ;;
 esac
 if [ -n "$reason" ]; then
@@ -11,4 +15,11 @@ if [ -n "$reason" ]; then
   command -v notify-send >/dev/null 2>&1 && notify-send -t 5000 -a "FDM Add" "Link not sent to FDM" "Rejected: $reason"
   exit 1
 fi
-exec /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=fdm --env=QT_QPA_PLATFORM=wayland org.freedownloadmanager.Manager "$url"
+# Force Qt's Wayland backend only in a Wayland session; elsewhere Qt picks the
+# right platform itself. Flatpak chooses the host's default architecture.
+if [ -n "${WAYLAND_DISPLAY-}" ]; then
+  set -- --env=QT_QPA_PLATFORM=wayland
+else
+  set --
+fi
+exec /usr/bin/flatpak run --branch=stable --command=fdm "$@" org.freedownloadmanager.Manager "$url"
