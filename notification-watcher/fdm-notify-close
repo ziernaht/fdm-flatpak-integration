@@ -1,10 +1,30 @@
 #!/usr/bin/python3
-"""Close Free Download Manager notifications after 5 seconds (event driven, no polling)."""
+"""Close Free Download Manager notifications after 5 seconds (event driven, no polling).
+
+Set FDM_NOTIFY_CLOSE_DELAY_MS to change the delay (milliseconds, 100-600000).
+"""
+import os
 import sys
 from gi.repository import Gio, GLib
 
 APP = "Free Download Manager"
-DELAY_MS = 5000
+
+
+def delay_from_env(default=5000):
+    raw = os.environ.get("FDM_NOTIFY_CLOSE_DELAY_MS", "")
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if not 100 <= value <= 600000:
+        print(f"ignoring invalid FDM_NOTIFY_CLOSE_DELAY_MS={raw!r}", file=sys.stderr, flush=True)
+        return default
+    return value
+
+
+DELAY_MS = delay_from_env()
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
 
@@ -61,6 +81,6 @@ monitor.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
                   Gio.DBusCallFlags.NONE, 5000, None)
 # added only now, so that it cannot swallow the reply to BecomeMonitor
 monitor.add_filter(on_message)
-print("watching FDM notifications", flush=True)
+print(f"watching FDM notifications (closing after {DELAY_MS} ms)", flush=True)
 loop.run()
 sys.exit(1)  # lost the bus: let systemd restart us

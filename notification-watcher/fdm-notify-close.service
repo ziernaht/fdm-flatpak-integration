@@ -1,5 +1,9 @@
 [Unit]
 Description=Close Free Download Manager notifications after 5 seconds
+# Stop retrying if the watcher keeps failing (for example when the bus refuses
+# BecomeMonitor) instead of restarting every few seconds forever.
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 ExecStart=%h/.local/bin/fdm-notify-close
@@ -7,6 +11,8 @@ Restart=on-failure
 RestartSec=5
 MemoryMax=64M
 Nice=10
+# To change the delay, uncomment and adjust (milliseconds):
+#Environment=FDM_NOTIFY_CLOSE_DELAY_MS=5000
 
 [Install]
 WantedBy=default.target

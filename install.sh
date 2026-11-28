@@ -1,6 +1,9 @@
 #!/bin/sh
 # Per-user installer for the FDM Flatpak integration.
 set -eu
+# Byte-wise pattern matching and sed behaviour, independent of the user's locale.
+LC_ALL=C
+export LC_ALL
 
 mode=dry-run
 if [ "$#" -gt 1 ]; then
@@ -17,7 +20,7 @@ FDM Flatpak integration installer
 
 Usage:
   sh ./install.sh             Preview the changes (does not write files)
-  sh ./install.sh --apply     Install the integration
+  sh ./install.sh --apply     Install or upgrade the integration
   sh ./install.sh --uninstall Remove unchanged integration files
   sh ./install.sh --help      Show this help
 
@@ -26,9 +29,10 @@ The preview is read-only. Review it before running the installer with --apply.
 The installer:
 - Installs files only in your home folder; it does not use sudo.
 - Requires Flatpak and the FDM Flatpak to be installed before --apply.
-- Never overwrites a different existing file or follows a symlink.
+- Upgrades files that match an earlier version shipped by this project.
+- Never overwrites any other existing file or follows a symlink.
 - Does not install Firefox, the FDM extension, or xdg-native-messaging-proxy.
-- Removes only files that still match the versions supplied by this project.
+- Removes only files that match a version supplied by this project.
 EOF
     exit 0 ;;
   *) echo "install.sh: unknown option: $1" >&2; exit 2 ;;
@@ -36,24 +40,39 @@ esac
 
 : "${HOME:?HOME must be set}"
 case "$HOME" in /*) ;; *) echo 'install.sh: HOME must be an absolute path' >&2; exit 2 ;; esac
+# Non-ASCII (UTF-8) paths are fine in JSON and desktop entries; control
+# characters such as newlines are not.
+case "$HOME" in
+  *[[:cntrl:]]*) echo 'install.sh: HOME contains unsupported characters (control characters)' >&2; exit 2 ;;
+esac
+if command -v iconv >/dev/null 2>&1 && ! printf '%s' "$HOME" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+  echo 'install.sh: HOME contains unsupported characters (not valid UTF-8)' >&2
+  exit 2
+fi
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-wrapper="$HOME/fdm-native-host-wrapper.sh"
-manifest_dir="$HOME/.mozilla/native-messaging-hosts"
-manifest="$manifest_dir/org.freedownloadmanager.fdm5.cnh.json"
-helper_dir="$HOME/.local/bin"
-helper="$helper_dir/fdm-add"
-apps_dir="$HOME/.local/share/applications"
-desktop="$apps_dir/fdm-add.desktop"
+home_dir=${HOME%/}
+wrapper="$home_dir/fdm-native-host-wrapper.sh"
+manifest="$home_dir/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
+helper="$home_dir/.local/bin/fdm-add"
+desktop="$home_dir/.local/share/applications/fdm-add.desktop"
+
+# SHA-256 of fdm-add versions shipped by earlier revisions of this project.
+# A destination matching one of these is treated as ours: --apply upgrades it
+# and --uninstall removes it. Add the outgoing hash whenever fdm-add changes.
+legacy_helper_hashes='
+64919e972ec683f35101951656c213a3af4b9422fba1e0602d45cd0468b91a18
+5ce003f546f63c783fe36d9b4ba0fc8c2d026462a985ad0225f4835118e1ce2b
+33e35a86875196a901a9ce90fab31c8ae65d84f3ade6debb1d42f4a35681d13b
+'
 
 json_escape() {
-  case "$1" in *[!\ -~]*) echo 'install.sh: HOME contains unsupported characters' >&2; return 1 ;; esac
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 desktop_escape() {
   case "$1" in
-    *[!\ -~]*|*=*) echo 'install.sh: executable path contains unsupported characters' >&2; return 1 ;;
+    *=*) echo 'install.sh: executable path contains unsupported characters (=)' >&2; return 1 ;;
   esac
   case "$1" in *[!A-Za-z0-9_./-]*) quote='"' ;; *) quote= ;; esac
   printf '%s' "$quote"
@@ -93,16 +112,26 @@ trap 'exit 143' TERM
 render_manifest > "$tmpdir/manifest"
 render_desktop > "$tmpdir/desktop"
 
-# Reject symlinks in every existing component, including a symlinked HOME.
+# Reject symlinks from HOME (inclusive) downwards. Symlinks above HOME, such
+# as /home -> /var/home on Fedora Atomic desktops, belong to the system layout
+# and are not followed into anything the installer creates.
 check_path() {
   path=$1
-  current=
+  case "$path" in
+    "$home_dir"|"$home_dir"/*) rel=${path#"$home_dir"} ;;
+    *) printf 'install.sh: refusing path outside HOME: %s\n' "$path" >&2; return 1 ;;
+  esac
+  current=$home_dir
+  if [ -n "$current" ] && [ -L "$current" ]; then
+    printf 'install.sh: refusing symlink path component: %s\n' "$current" >&2
+    return 1
+  fi
   old_ifs=$IFS
   IFS=/
   set -f
-  # Split absolute paths without evaluating their contents.
+  # Split the path below HOME without evaluating its contents.
   # shellcheck disable=SC2086
-  set -- $path
+  set -- $rel
   set +f
   IFS=$old_ifs
   for component do
@@ -115,12 +144,36 @@ check_path() {
   done
 }
 
+file_sha256() {
+  command -v sha256sum >/dev/null 2>&1 || return 1
+  sha256sum < "$1" | { read -r digest _ && printf '%s' "$digest"; }
+}
+
+# True when $1 is a regular file whose hash is in the list $2.
+is_legacy() {
+  [ -n "$2" ] && [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  digest=$(file_sha256 "$1") || return 1
+  for known in $2; do
+    [ "$known" = "$digest" ] && return 0
+  done
+  return 1
+}
+
+problems=0
+problem() {
+  printf 'install.sh: %s\n' "$1" >&2
+  problems=$((problems + 1))
+}
+
 check_target() {
-  target=$1 source=$2
-  check_path "$(dirname -- "$target")"
+  target=$1 source=$2 legacy=${3-}
+  if ! check_path "$(dirname -- "$target")"; then
+    problems=$((problems + 1))
+    return 0
+  fi
   if [ -L "$target" ]; then
-    printf 'install.sh: refusing symlink destination: %s\n' "$target" >&2
-    return 1
+    problem "refusing symlink destination: $target"
+    return 0
   fi
   if [ -e "$target" ]; then
     if cmp -s "$source" "$target"; then
@@ -129,14 +182,18 @@ check_target() {
       else
         printf 'identical, skip: %s\n' "$target"
       fi
-      return 0
-    fi
-    if [ "$mode" = uninstall ]; then
+    elif is_legacy "$target" "$legacy"; then
+      if [ "$mode" = uninstall ]; then
+        printf 'remove older project version: %s\n' "$target"
+      else
+        printf 'upgrade older project version: %s\n' "$target"
+      fi
+    elif [ "$mode" = uninstall ]; then
       printf 'leave differing file: %s\n' "$target"
-      return 0
+    else
+      problem "refusing to overwrite differing file: $target"
     fi
-    printf 'install.sh: refusing to overwrite differing file: %s\n' "$target" >&2
-    return 1
+    return 0
   fi
   if [ "$mode" = uninstall ]; then
     printf 'already absent: %s\n' "$target"
@@ -145,19 +202,8 @@ check_target() {
   fi
 }
 
-# Inspect all destinations before making any change. This avoids partial work
-# when an ordinary conflict or unsafe path is already present.
-check_target "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh"
-check_target "$manifest" "$tmpdir/manifest"
-check_target "$helper" "$root/link-handler/fdm-add"
-check_target "$desktop" "$tmpdir/desktop"
-
-if [ "$mode" = dry-run ]; then
-  printf '\nPreview complete. No files were changed.\n'
-  printf 'To install, run: sh ./install.sh --apply\n'
-  exit 0
-fi
-
+# Prerequisites come first, so --apply never lists planned writes and then
+# fails on a missing dependency.
 if [ "$mode" = apply ]; then
   command -v flatpak >/dev/null 2>&1 || { echo 'install.sh: flatpak command not found' >&2; exit 1; }
   flatpak info org.freedownloadmanager.Manager >/dev/null 2>&1 || {
@@ -169,14 +215,49 @@ if [ "$mode" = apply ]; then
   }
 fi
 
+# Inspect all destinations before making any change, and report every problem
+# at once rather than stopping at the first.
+check_target "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh"
+check_target "$manifest" "$tmpdir/manifest"
+check_target "$helper" "$root/link-handler/fdm-add" "$legacy_helper_hashes"
+check_target "$desktop" "$tmpdir/desktop"
+
+if [ "$problems" -gt 0 ]; then
+  printf '\ninstall.sh: %s problem(s) found; no files were changed.\n' "$problems" >&2
+  exit 1
+fi
+
+if [ "$mode" = dry-run ]; then
+  printf '\nPreview complete. No files were changed.\n'
+  printf 'To install, run: sh ./install.sh --apply\n'
+  exit 0
+fi
+
 install_one() {
-  target=$1 source=$2 executable=${3-no}
+  target=$1 source=$2 executable=${3-no} legacy=${4-}
+  dir=$(dirname -- "$target")
   if [ "$mode" = uninstall ]; then
-    if [ -f "$target" ] && cmp -s "$source" "$target"; then rm -f "$target"; fi
-    return
+    if [ -f "$target" ] && [ ! -L "$target" ]; then
+      if cmp -s "$source" "$target" || is_legacy "$target" "$legacy"; then
+        rm -f "$target"
+      fi
+    fi
+    return 0
   fi
-  if [ ! -e "$target" ]; then
-    dir=$(dirname -- "$target")
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    if ! cmp -s "$source" "$target"; then
+      # Only a known older project version can reach this point.
+      if ! is_legacy "$target" "$legacy"; then
+        printf 'install.sh: destination changed during installation: %s\n' "$target" >&2
+        return 1
+      fi
+      check_path "$dir"
+      staged="$dir/.fdm-flatpak-install.$$"
+      rm -f "$staged"
+      cp "$source" "$staged"
+      mv -f "$staged" "$target"
+    fi
+  else
     mkdir -p "$dir"
     # Recheck after creating directories, before writing into them.
     check_path "$dir"
@@ -196,7 +277,7 @@ install_one() {
 
 install_one "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh" yes
 install_one "$manifest" "$tmpdir/manifest"
-install_one "$helper" "$root/link-handler/fdm-add" yes
+install_one "$helper" "$root/link-handler/fdm-add" yes "$legacy_helper_hashes"
 install_one "$desktop" "$tmpdir/desktop"
 
 if [ "$mode" = uninstall ]; then
