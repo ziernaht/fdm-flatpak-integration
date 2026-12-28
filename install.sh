@@ -51,7 +51,14 @@ if command -v iconv >/dev/null 2>&1 && ! printf '%s' "$HOME" | iconv -f UTF-8 -t
 fi
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-home_dir=${HOME%/}
+home_dir=$HOME
+while [ "$home_dir" != / ]; do
+  case "$home_dir" in
+    */) home_dir=${home_dir%/} ;;
+    *) break ;;
+  esac
+done
+[ "$home_dir" = / ] && home_dir=
 wrapper="$home_dir/fdm-native-host-wrapper.sh"
 manifest="$home_dir/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
 helper="$home_dir/.local/bin/fdm-add"
@@ -61,9 +68,11 @@ desktop="$home_dir/.local/share/applications/fdm-add.desktop"
 # A destination matching one of these is treated as ours: --apply upgrades it
 # and --uninstall removes it. Add the outgoing hash whenever fdm-add changes.
 legacy_helper_hashes='
+64e68d0cd15c094370c98b7c740add59ab40d217ac3fe2cec66f74e400090a5e
 64919e972ec683f35101951656c213a3af4b9422fba1e0602d45cd0468b91a18
 5ce003f546f63c783fe36d9b4ba0fc8c2d026462a985ad0225f4835118e1ce2b
 33e35a86875196a901a9ce90fab31c8ae65d84f3ade6debb1d42f4a35681d13b
+44d7e28bd908abf12b539fb8b2388f8e15f5b0d3277912eaaa6020f2d1ac7291
 '
 
 json_escape() {
@@ -104,7 +113,11 @@ render_desktop() {
 }
 
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/fdm-flatpak-install.XXXXXX")
-cleanup() { rm -rf "$tmpdir"; }
+staged=
+cleanup() {
+  [ -n "$staged" ] && rm -f "$staged"
+  rm -rf "$tmpdir"
+}
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -166,7 +179,7 @@ problem() {
 }
 
 check_target() {
-  target=$1 source=$2 legacy=${3-}
+  target=$1 source=$2 executable=${3-no} legacy=${4-}
   if ! check_path "$(dirname -- "$target")"; then
     problems=$((problems + 1))
     return 0
@@ -176,9 +189,19 @@ check_target() {
     return 0
   fi
   if [ -e "$target" ]; then
+    if [ -d "$target" ]; then
+      if [ "$mode" = uninstall ]; then
+        printf 'leave directory: %s\n' "$target"
+      else
+        problem "refusing to overwrite directory: $target"
+      fi
+      return 0
+    fi
     if cmp -s "$source" "$target"; then
       if [ "$mode" = uninstall ]; then
         printf 'remove matching file: %s\n' "$target"
+      elif [ "$executable" = yes ] && [ ! -x "$target" ]; then
+        printf 'fix mode (add +x): %s\n' "$target"
       else
         printf 'identical, skip: %s\n' "$target"
       fi
@@ -217,10 +240,10 @@ fi
 
 # Inspect all destinations before making any change, and report every problem
 # at once rather than stopping at the first.
-check_target "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh"
-check_target "$manifest" "$tmpdir/manifest"
-check_target "$helper" "$root/link-handler/fdm-add" "$legacy_helper_hashes"
-check_target "$desktop" "$tmpdir/desktop"
+check_target "$wrapper" "$root/native-host/fdm-native-host-wrapper.sh" yes
+check_target "$manifest" "$tmpdir/manifest" no
+check_target "$helper" "$root/link-handler/fdm-add" yes "$legacy_helper_hashes"
+check_target "$desktop" "$tmpdir/desktop" no
 
 if [ "$problems" -gt 0 ]; then
   printf '\ninstall.sh: %s problem(s) found; no files were changed.\n' "$problems" >&2
@@ -252,10 +275,19 @@ install_one() {
         return 1
       fi
       check_path "$dir"
-      staged="$dir/.fdm-flatpak-install.$$"
-      rm -f "$staged"
+      staged=$(mktemp "$dir/.fdm-flatpak-install.XXXXXX")
       cp "$source" "$staged"
+      # Restore executable bit before rename so launchers are never non-executable.
+      [ "$executable" = yes ] && chmod +x "$staged"
       mv -f "$staged" "$target"
+      staged=
+      return 0
+    fi
+    # ZIP extraction tools do not always preserve executable bits. Restore the
+    # required bit on generated launchers, including identical files from an
+    # earlier install whose mode was lost.
+    if [ "$executable" = yes ] && [ -f "$target" ]; then
+      chmod +x "$target"
     fi
   else
     mkdir -p "$dir"
@@ -265,13 +297,11 @@ install_one() {
       printf 'install.sh: destination changed during installation: %s\n' "$target" >&2
       return 1
     fi
-    cp "$source" "$target"
-  fi
-  # ZIP extraction tools do not always preserve executable bits. Restore the
-  # required bit on generated launchers, including identical files from an
-  # earlier install whose mode was lost.
-  if [ "$executable" = yes ] && [ -f "$target" ]; then
-    chmod +x "$target"
+    staged=$(mktemp "$dir/.fdm-flatpak-install.XXXXXX")
+    cp "$source" "$staged"
+    [ "$executable" = yes ] && chmod +x "$staged"
+    mv -f "$staged" "$target"
+    staged=
   fi
 }
 

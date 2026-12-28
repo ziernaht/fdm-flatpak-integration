@@ -6,7 +6,7 @@
 - Firefox Flatpak uses the host-side `xdg-native-messaging-proxy` D-Bus service to resolve the manifest and launch the wrapper.
 - The manifest restricts the caller to the official extension ID `fdm_ffext2@freedownloadmanager.org`.
 - The `fdm-add` URI handler is separate from Firefox interception. It allows HTTP, HTTPS, FTP, and magnet schemes and rejects whitespace/control characters.
-- Automated tests cover installer safety, rendered JSON/desktop files, dry-run, conflicts, symlinks, and install/uninstall in temporary home directories. They do not exercise the proprietary FDM download engine.
+- Automated tests cover installer safety, rendered JSON/desktop files, dry-run, conflicts, symlinks, install/uninstall, the doctor script, and the notification watcher. They do not exercise the proprietary FDM download engine.
 
 ## Tested reference environment
 
@@ -14,7 +14,7 @@
 - FDM Flatpak `org.freedownloadmanager.Manager` 6.36.0.7128
 - Firefox Flatpak `org.mozilla.firefox` 161.0
 - Official FDM Firefox extension 3.3.13
-- Host-side `xdg-native-messaging-proxy`
+- Host-side `xdg-native-messaging-proxy` 0.1.0-1.fc44 (Fedora 44 RPM)
 
 ## Runtime summary (2026-11-25)
 

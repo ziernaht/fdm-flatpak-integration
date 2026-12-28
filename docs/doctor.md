@@ -16,11 +16,11 @@ if any check fails. Warnings do not change the exit status.
 | `flatpak` command | Flatpak is missing |
 | FDM Flatpak and its bundled `wenativehost` | FDM is not installed, or an update moved the native host |
 | Firefox Flatpak and version | Firefox is not installed or older than 157 |
-| Firefox D-Bus permission | `flatpak info --show-permissions` shows neither `org.freedesktop.NativeMessagingProxy=talk` nor `=own` in the effective permissions |
-| Host proxy package | `xdg-native-messaging-proxy` is not installed according to `rpm` or `dpkg` (both are asked when present) |
+| Firefox D-Bus permission | `flatpak info --show-permissions` fails, or `[Session Bus Policy]` shows neither `org.freedesktop.NativeMessagingProxy=talk` nor `=own` in the effective permissions |
+| Host proxy | `org.freedesktop.NativeMessagingProxy.service` is absent from `XDG_DATA_DIRS` and `xdg-native-messaging-proxy` is not installed according to `rpm`, `dpkg` or `pacman` |
 | Firefox preference | `widget.use-xdg-desktop-portal.native-messaging-proxy` is explicitly `0` (disabled) in the default profile |
-| Manifest | The file is missing, is not valid JSON, or does not list the FDM extension ID |
-| Wrapper | The path in the manifest is not an executable regular file |
+| Manifest | The file is missing, is not a valid JSON object, does not have `name` `"org.freedownloadmanager.fdm5.cnh"` and `type` `"stdio"`, or does not list the FDM extension ID in `allowed_extensions` |
+| Wrapper | The manifest `path` is not a string, is not absolute, or is not an executable regular file |
 
 Flatpak queries run with `LC_ALL=C`, so a translated `flatpak info` output does
 not hide the Firefox version.
@@ -49,10 +49,11 @@ one file the last assignment wins. The doctor follows the same order:
 ## Other warnings
 
 - If Flatpak cannot report the Firefox version, the version check warns.
-- If neither `rpm` nor `dpkg` is available, the host proxy package cannot be checked.
+- If no D-Bus service file is found and none of `rpm`, `dpkg` or `pacman` is available, the host proxy cannot be checked.
 - Without `python3`, the script uses a limited manifest fallback and warns
   that it cannot fully validate the JSON.
-- The `fdm-add` helper is optional and only needed for `fdm-add:` links.
+- Symlinked manifest or wrapper files produce a warning.
+- The `fdm-add` helper and desktop entry are optional and only needed for `fdm-add:` links.
 
 The script never writes files, never edits Firefox or FDM settings, and never
 starts a download. It does start the FDM Flatpak briefly to look for the native

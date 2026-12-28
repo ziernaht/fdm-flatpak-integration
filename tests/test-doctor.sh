@@ -27,6 +27,10 @@ case "$1" in
           printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=talk\n' ;;
         own)
           printf '[Session Bus Policy]\norg.freedesktop.NativeMessagingProxy=own\n' ;;
+        system-bus)
+          printf '[System Bus Policy]\norg.freedesktop.NativeMessagingProxy=talk\n' ;;
+        error)
+          exit 1 ;;
         blocked|none)
           printf '[Session Bus Policy]\n' ;;
         *) exit 98 ;;
@@ -48,16 +52,21 @@ EOF
 chmod +x "$tmp/bin/flatpak" "$tmp/bin/rpm"
 # A second PATH entry with dpkg, for hosts where rpm exists but is not the
 # system package manager.
-mkdir -p "$tmp/dpkg-bin"
+mkdir -p "$tmp/dpkg-bin" "$tmp/pacman-bin" "$tmp/empty-share" "$tmp/service-share/dbus-1/services"
 cat > "$tmp/dpkg-bin/dpkg" <<'EOF'
 #!/bin/sh
 [ "${FAKE_NO_PROXY:-}" != 1 ]
 EOF
-chmod +x "$tmp/dpkg-bin/dpkg"
+cat > "$tmp/pacman-bin/pacman" <<'EOF'
+#!/bin/sh
+[ "${FAKE_NO_PROXY:-}" != 1 ]
+EOF
+chmod +x "$tmp/dpkg-bin/dpkg" "$tmp/pacman-bin/pacman"
+touch "$tmp/service-share/dbus-1/services/org.freedesktop.NativeMessagingProxy.service"
 
 home="$tmp/home"
 mkdir -p "$home"
-mkdir -p "$home/.mozilla/native-messaging-hosts" "$home/.local/bin"
+mkdir -p "$home/.mozilla/native-messaging-hosts" "$home/.local/bin" "$home/.local/share/applications"
 printf '#!/bin/sh\nexit 0\n' > "$home/fdm-native-host-wrapper.sh"
 printf '#!/bin/sh\nexit 0\n' > "$home/.local/bin/fdm-add"
 chmod +x "$home/fdm-native-host-wrapper.sh" "$home/.local/bin/fdm-add"
@@ -306,6 +315,109 @@ if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/n
   exit 1
 fi
 chmod +x "$home/fdm-native-host-wrapper.sh"
+
+# Only [Session Bus Policy] grants count; [System Bus Policy] must fail.
+if HOME="$home" PATH="$tmp/bin:$PATH" XDG_DATA_DIRS="$tmp/empty-share" FAKE_PERMISSION_STATE=system-bus sh "$root/scripts/fdm-doctor.sh" > "$tmp/sysbus.out"; then
+  echo 'doctor accepted a system-bus grant for NativeMessagingProxy' >&2
+  exit 1
+fi
+grep -F 'lacks the D-Bus permission' "$tmp/sysbus.out" >/dev/null
+
+# A failing permissions query reports the query error, not a missing override.
+if HOME="$home" PATH="$tmp/bin:$PATH" XDG_DATA_DIRS="$tmp/empty-share" FAKE_PERMISSION_STATE=error sh "$root/scripts/fdm-doctor.sh" > "$tmp/permerr.out"; then
+  echo 'doctor ignored a failing --show-permissions query' >&2
+  exit 1
+fi
+grep -F 'could not read Firefox Flatpak permissions' "$tmp/permerr.out" >/dev/null
+
+# Proxy detection succeeds via D-Bus service file or pacman even when rpm fails.
+HOME="$home" PATH="$tmp/bin:$PATH" XDG_DATA_DIRS="$tmp/service-share" FAKE_NO_PROXY=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/svcproxy.out"
+grep -F '[ OK ]   xdg-native-messaging-proxy installed on the host' "$tmp/svcproxy.out" >/dev/null
+HOME="$home" PATH="$tmp/bin:$tmp/pacman-bin:$PATH" XDG_DATA_DIRS="$tmp/empty-share" FAKE_RPM_EMPTY=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/pacman.out"
+grep -F '[ OK ]   xdg-native-messaging-proxy installed on the host' "$tmp/pacman.out" >/dev/null
+
+# Isolate FAKE_NO_PROXY from any real host D-Bus service file.
+if HOME="$home" PATH="$tmp/bin:$tmp/pacman-bin:$PATH" XDG_DATA_DIRS="$tmp/empty-share" FAKE_NO_PROXY=1 sh "$root/scripts/fdm-doctor.sh" > "$tmp/nopacman.out"; then
+  echo 'doctor accepted a proxy missing from service files, rpm, and pacman' >&2
+  exit 1
+fi
+
+# Manifest schema validation: root object, name/type, list allowed_extensions,
+# string path, and absolute path.
+printf '[]\n' > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/arrayjson.out"; then
+  echo 'doctor accepted a JSON array manifest' >&2
+  exit 1
+fi
+grep -F 'manifest JSON root must be an object' "$tmp/arrayjson.out" >/dev/null
+
+cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json" <<EOF
+{"name":"wrong","path":"$home/fdm-native-host-wrapper.sh","type":"stdio","allowed_extensions":["fdm_ffext2@freedownloadmanager.org"]}
+EOF
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/wrongname.out"; then
+  echo 'doctor accepted a manifest with wrong name' >&2
+  exit 1
+fi
+grep -F 'manifest must have name' "$tmp/wrongname.out" >/dev/null
+
+cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json" <<EOF
+{"name":"org.freedownloadmanager.fdm5.cnh","path":"$home/fdm-native-host-wrapper.sh","type":"stdio","allowed_extensions":"fdm_ffext2@freedownloadmanager.org"}
+EOF
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/strallow.out"; then
+  echo 'doctor accepted a string allowed_extensions' >&2
+  exit 1
+fi
+grep -F 'manifest does not list the extension' "$tmp/strallow.out" >/dev/null
+
+cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json" <<'EOF'
+{"name":"org.freedownloadmanager.fdm5.cnh","path":123,"type":"stdio","allowed_extensions":["fdm_ffext2@freedownloadmanager.org"]}
+EOF
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/intpath.out"; then
+  echo 'doctor accepted a non-string manifest path' >&2
+  exit 1
+fi
+grep -F 'manifest "path" must be a string' "$tmp/intpath.out" >/dev/null
+
+cat > "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json" <<'EOF'
+{"name":"org.freedownloadmanager.fdm5.cnh","path":"./fdm-native-host-wrapper.sh","type":"stdio","allowed_extensions":["fdm_ffext2@freedownloadmanager.org"]}
+EOF
+if HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/relpath.out"; then
+  echo 'doctor accepted a relative manifest path' >&2
+  exit 1
+fi
+grep -F 'manifest wrapper path must be absolute' "$tmp/relpath.out" >/dev/null
+
+# Restore valid manifest and verify symlink warnings and normalized HOME output.
+cat > "$tmp/real-manifest.json" <<EOF
+{
+  "name": "org.freedownloadmanager.fdm5.cnh",
+  "description": "Free Download Manager native messaging host",
+  "path": "$home/fdm-native-host-wrapper.sh",
+  "type": "stdio",
+  "allowed_extensions": ["fdm_ffext2@freedownloadmanager.org"]
+}
+EOF
+rm -f "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
+ln -s "$tmp/real-manifest.json" "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
+HOME="$home/" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/symlink.out"
+grep -F 'manifest is a symlink:' "$tmp/symlink.out" >/dev/null
+if grep -F "$home//" "$tmp/symlink.out" >/dev/null; then
+  echo 'doctor left a double slash in HOME paths' >&2
+  exit 1
+fi
+rm "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
+cp "$tmp/real-manifest.json" "$home/.mozilla/native-messaging-hosts/org.freedownloadmanager.fdm5.cnh.json"
+
+# CRLF profiles.ini is parsed cleanly.
+printf '[InstallCRLF]\r\nDefault=test.default-release\r\n' > "$profile_root/profiles.ini"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/crlf.out"
+grep -F 'is set to 2 in the default profile' "$tmp/crlf.out" >/dev/null
+cp "$tmp/profiles-with-install.ini" "$profile_root/profiles.ini"
+
+# fdm-add.desktop presence check.
+touch "$home/.local/share/applications/fdm-add.desktop"
+HOME="$home" PATH="$tmp/bin:$PATH" sh "$root/scripts/fdm-doctor.sh" > "$tmp/desktop.out"
+grep -F '[ OK ]   fdm-add desktop entry present:' "$tmp/desktop.out" >/dev/null
 
 # The doctor is read-only: compare both the paths and the contents.
 before=$(find "$home" | sort)

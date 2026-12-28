@@ -1,23 +1,58 @@
 #!/bin/sh
 # Forward a link (fdm-add:<url> or plain <url>) to Free Download Manager (single instance)
-url="${1#fdm-add:}"
+reject() {
+  echo "fdm-add: rejected link ($1)" >&2
+  command -v notify-send >/dev/null 2>&1 && notify-send -t 5000 -a "FDM Add" "Link not sent to FDM" "Rejected: $1"
+  exit 1
+}
+
+if [ "$#" -eq 0 ]; then
+  reject "missing link"
+elif [ "$#" -gt 1 ]; then
+  reject "too many arguments"
+fi
+
+case "$1" in
+  [Ff][Dd][Mm]-[Aa][Dd][Dd]:*) url=${1#????????} ;;
+  *) url=$1 ;;
+esac
+
+# Schemes are case-insensitive (RFC 3986). Require a non-empty host after "//"
+# (supporting optional userinfo, ports, and bracketed IPv6 literals), and
+# require a query on magnet links ("magnet:?...").
+reason=
 case "$url" in
   *[[:space:][:cntrl:]]*) reason="whitespace or control characters" ;;
-  # Schemes are case-insensitive (RFC 3986). A host is required after "//",
-  # and a magnet link needs a query ("magnet:?...").
-  [Hh][Tt][Tt][Pp]://[!/]*|[Hh][Tt][Tt][Pp][Ss]://[!/]*|[Ff][Tt][Pp]://[!/]*) reason= ;;
-  [Mm][Aa][Gg][Nn][Ee][Tt]:\??*) reason= ;;
-  [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*|[Ff][Tt][Pp]://*|[Mm][Aa][Gg][Nn][Ee][Tt]:*) reason="malformed link" ;;
+  [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*|[Ff][Tt][Pp]://*)
+    rest=${url#*://}
+    authority=${rest%%[/?#]*}
+    case "$authority" in
+      @*) reason="malformed link" ;;
+      *)
+        hostport=${authority##*@}
+        case "$hostport" in
+          '['*']'|'['*']':*)
+            host=${hostport%%]*}
+            host=${host#'['}
+            [ -n "$host" ] || reason="malformed link" ;;
+          '['*) reason="malformed link" ;;
+          *)
+            host=${hostport%%:*}
+            case "$host" in
+              ''|.|..) reason="malformed link" ;;
+            esac ;;
+        esac ;;
+    esac ;;
+  [Mm][Aa][Gg][Nn][Ee][Tt]:\??*) ;;
+  [Mm][Aa][Gg][Nn][Ee][Tt]:*) reason="malformed link" ;;
   *) reason="unsupported scheme" ;;
 esac
 if [ -n "$reason" ]; then
-  echo "fdm-add: rejected link ($reason)" >&2
-  command -v notify-send >/dev/null 2>&1 && notify-send -t 5000 -a "FDM Add" "Link not sent to FDM" "Rejected: $reason"
-  exit 1
+  reject "$reason"
 fi
-# Force Qt's Wayland backend only in a Wayland session; elsewhere Qt picks the
-# right platform itself. Flatpak chooses the host's default architecture.
-if [ -n "${WAYLAND_DISPLAY-}" ]; then
+# Force Qt's Wayland backend only in a Wayland session when the user has not
+# already chosen a platform. Flatpak chooses the host's default architecture.
+if [ -n "${WAYLAND_DISPLAY-}" ] && [ -z "${QT_QPA_PLATFORM-}" ]; then
   set -- --env=QT_QPA_PLATFORM=wayland
 else
   set --

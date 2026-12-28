@@ -1,6 +1,6 @@
 #!/bin/sh
 # Read-only diagnostics for the FDM Flatpak integration.
-# Changes nothing: it only reads files and runs read-only flatpak/rpm queries.
+# Changes nothing: it only reads files and runs read-only flatpak/package-manager queries.
 set -eu
 
 FDM_APP=org.freedownloadmanager.Manager
@@ -31,6 +31,14 @@ EOF
 esac
 
 : "${HOME:?HOME must be set}"
+home_dir=$HOME
+while [ "$home_dir" != / ]; do
+  case "$home_dir" in
+    */) home_dir=${home_dir%/} ;;
+    *) break ;;
+  esac
+done
+[ "$home_dir" = / ] && home_dir=
 
 fails=0
 warns=0
@@ -74,10 +82,16 @@ if [ "$have_flatpak" -eq 1 ]; then
         fi ;;
     esac
     # --show-permissions prints the permissions in force after app metadata
-    # and system-wide and per-user overrides have been merged.
-    # "own" includes "talk", so either level is sufficient.
-    if permissions=$(LC_ALL=C flatpak info --show-permissions "$FF_APP" 2>/dev/null) &&
-       printf '%s\n' "$permissions" | grep -Fx -e "$PROXY_BUS=talk" -e "$PROXY_BUS=own" >/dev/null; then
+    # and system-wide and per-user overrides have been merged. Restrict the
+    # match to [Session Bus Policy]; "own" includes "talk".
+    if ! permissions=$(LC_ALL=C flatpak info --show-permissions "$FF_APP" 2>/dev/null); then
+      fail "could not read Firefox Flatpak permissions (flatpak info --show-permissions $FF_APP failed)"
+    elif printf '%s\n' "$permissions" | awk -v key="$PROXY_BUS" '
+      { sub(/\r$/, "") }
+      /^\[/ { in_session = ($0 == "[Session Bus Policy]"); next }
+      in_session && ($0 == key "=talk" || $0 == key "=own") { found = 1 }
+      END { exit(found ? 0 : 1) }
+    '; then
       ok "Firefox may talk to $PROXY_BUS"
     else
       fail "Firefox lacks the D-Bus permission (run: flatpak override --user --talk-name=$PROXY_BUS $FF_APP)"
@@ -87,11 +101,24 @@ if [ "$have_flatpak" -eq 1 ]; then
   fi
 fi
 
-# Ask every available package manager: a Debian host can have the rpm tool
-# installed without using it for system packages, and vice versa.
+# Check the D-Bus activation service file first (works on every distro and for
+# source/NixOS installs), then fall back to rpm, dpkg and pacman.
 have_pkg_tool=0
 proxy_installed=0
-if command -v rpm >/dev/null 2>&1; then
+old_ifs=$IFS
+IFS=:
+set -f
+# shellcheck disable=SC2086
+for data_dir in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+  [ -n "$data_dir" ] || continue
+  if [ -f "$data_dir/dbus-1/services/$PROXY_BUS.service" ]; then
+    proxy_installed=1
+    break
+  fi
+done
+set +f
+IFS=$old_ifs
+if [ "$proxy_installed" -eq 0 ] && command -v rpm >/dev/null 2>&1; then
   have_pkg_tool=1
   rpm -q "$PROXY_PKG" >/dev/null 2>&1 && proxy_installed=1
 fi
@@ -99,12 +126,16 @@ if [ "$proxy_installed" -eq 0 ] && command -v dpkg >/dev/null 2>&1; then
   have_pkg_tool=1
   dpkg -s "$PROXY_PKG" >/dev/null 2>&1 && proxy_installed=1
 fi
+if [ "$proxy_installed" -eq 0 ] && command -v pacman >/dev/null 2>&1; then
+  have_pkg_tool=1
+  pacman -Q "$PROXY_PKG" >/dev/null 2>&1 && proxy_installed=1
+fi
 if [ "$proxy_installed" -eq 1 ]; then
   ok "$PROXY_PKG installed on the host"
 elif [ "$have_pkg_tool" -eq 1 ]; then
   fail "$PROXY_PKG is not installed on the host (see the README, 'Set up the host proxy')"
 else
-  warn "cannot check whether $PROXY_PKG is installed (no rpm or dpkg)"
+  warn "cannot check whether $PROXY_PKG is installed (no D-Bus service file, rpm, dpkg or pacman)"
 fi
 
 pref_found=0
@@ -114,10 +145,11 @@ tab=$(printf '\t')
 # Firefox 67+ records a dedicated default under [Install<hash>]. The old
 # ProfileN Default=1 marker is only a fallback for legacy profiles.ini files.
 for profile_root in \
-  "$HOME/.var/app/$FF_APP/config/mozilla/firefox" \
-  "$HOME/.var/app/$FF_APP/.mozilla/firefox"; do
+  "$home_dir/.var/app/$FF_APP/config/mozilla/firefox" \
+  "$home_dir/.var/app/$FF_APP/.mozilla/firefox"; do
   [ -f "$profile_root/profiles.ini" ] || continue
   profile_info=$(awk -F= '
+    { sub(/\r$/, "") }
     function trim(s) {
       sub(/^[ \t]+/, "", s)
       sub(/[ \t]+$/, "", s)
@@ -241,24 +273,34 @@ else
   warn "could not identify or locate the default Firefox Flatpak profile; could not check $PREF"
 fi
 
-manifest="$HOME/.mozilla/native-messaging-hosts/$HOST_NAME.json"
+manifest="$home_dir/.mozilla/native-messaging-hosts/$HOST_NAME.json"
 if [ ! -f "$manifest" ]; then
   fail "manifest missing: $manifest (run: sh ./install.sh --apply)"
 else
   ok "manifest present: $manifest"
+  [ -L "$manifest" ] && warn "manifest is a symlink: $manifest"
   host_path=
   manifest_usable=0
   if command -v python3 >/dev/null 2>&1; then
     rc=0
-    host_path=$(python3 -I - "$manifest" "$EXT_ID" 2>/dev/null <<'PY'
+    host_path=$(python3 -I - "$manifest" "$EXT_ID" "$HOST_NAME" 2>/dev/null <<'PY'
 import json, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as f:
         data = json.load(f)
 except Exception:
     sys.exit(2)
-print(data.get("path", ""))
-sys.exit(0 if sys.argv[2] in data.get("allowed_extensions", []) else 3)
+if not isinstance(data, dict):
+    sys.exit(4)
+if data.get("name") != sys.argv[3] or data.get("type") != "stdio":
+    sys.exit(5)
+allowed = data.get("allowed_extensions")
+if not isinstance(allowed, list) or sys.argv[2] not in allowed:
+    sys.exit(3)
+path = data.get("path", "")
+if not isinstance(path, str):
+    sys.exit(6)
+print(path)
 PY
 ) || rc=$?
     case "$rc" in
@@ -267,6 +309,9 @@ PY
         manifest_usable=1 ;;
       2) fail "manifest is not valid JSON" ;;
       3) fail "manifest does not list the extension $EXT_ID" ;;
+      4) fail "manifest JSON root must be an object" ;;
+      5) fail "manifest must have name \"$HOST_NAME\" and type \"stdio\"" ;;
+      6) fail "manifest \"path\" must be a string" ;;
       *) fail "manifest could not be checked" ;;
     esac
   else
@@ -282,19 +327,32 @@ PY
   if [ "$manifest_usable" -eq 1 ]; then
     if [ -z "$host_path" ]; then
       fail 'manifest has no wrapper path'
-    elif [ -f "$host_path" ] && [ -x "$host_path" ]; then
-      ok "wrapper exists and is executable: $host_path"
     else
-      fail "wrapper missing, not a regular file, or not executable: $host_path"
+      case "$host_path" in
+        /*)
+          if [ -f "$host_path" ] && [ -x "$host_path" ]; then
+            ok "wrapper exists and is executable: $host_path"
+            [ -L "$host_path" ] && warn "wrapper is a symlink: $host_path"
+          else
+            fail "wrapper missing, not a regular file, or not executable: $host_path"
+          fi ;;
+        *) fail "manifest wrapper path must be absolute: $host_path" ;;
+      esac
     fi
   fi
 fi
 
-helper="$HOME/.local/bin/fdm-add"
+helper="$home_dir/.local/bin/fdm-add"
 if [ -x "$helper" ]; then
   ok "fdm-add helper present: $helper"
 else
   warn "fdm-add helper not found or not executable: $helper (only needed for fdm-add: links)"
+fi
+desktop="$home_dir/.local/share/applications/fdm-add.desktop"
+if [ -f "$desktop" ]; then
+  ok "fdm-add desktop entry present: $desktop"
+else
+  warn "fdm-add desktop entry not found: $desktop (only needed for fdm-add: links)"
 fi
 
 printf '\n%s failure(s), %s warning(s).\n' "$fails" "$warns"
