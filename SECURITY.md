@@ -15,6 +15,8 @@ In scope:
 - `link-handler/fdm-add`, including URL validation and argument handling.
 - The native-messaging wrapper and manifest templates.
 - `scripts/fdm-doctor.sh`, which is meant to be read-only.
+- `notification-watcher/fdm-notify-close` and `fdm-notify-close.service`, which
+  monitor notification traffic on the session D-Bus.
 
 Out of scope (please report these upstream):
 

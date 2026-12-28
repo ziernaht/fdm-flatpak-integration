@@ -5,6 +5,7 @@ Set FDM_NOTIFY_CLOSE_DELAY_MS to change the delay (milliseconds, 100-600000).
 """
 import os
 import sys
+
 from gi.repository import Gio, GLib
 
 APP = "Free Download Manager"
@@ -40,12 +41,37 @@ pending = {}  # (caller, serial) of a Notify call from FDM
 timers = {}   # notification id -> timer
 
 
+def first_child(msg, expected_type):
+    body = msg.get_body()
+    if body is None or body.n_children() < 1:
+        return None
+    child = body.get_child_value(0)
+    if child.get_type_string() != expected_type:
+        return None
+    return child
+
+
+def on_closed(conn, result, nid):
+    try:
+        conn.call_finish(result)
+    except GLib.Error as err:
+        print(f"failed to close FDM notification {nid}: {err.message}", file=sys.stderr, flush=True)
+    else:
+        print(f"closed FDM notification {nid}", flush=True)
+
+
 def close(nid):
     timers.pop(nid, None)
     sender_bus.call(NAME, PATH, NAME, "CloseNotification",
                     GLib.Variant("(u)", (nid,)), None,
-                    Gio.DBusCallFlags.NONE, 2000, None, None)
-    print(f"closed FDM notification {nid}", flush=True)
+                    Gio.DBusCallFlags.NONE, 2000, None, on_closed, nid)
+    return False
+
+
+def cancel(nid):
+    tid = timers.pop(nid, None)
+    if tid is not None:
+        GLib.source_remove(tid)
     return False
 
 
@@ -59,21 +85,34 @@ def schedule(nid):
 def on_message(conn, msg, incoming):
     kind = msg.get_message_type()
     if kind == Gio.DBusMessageType.METHOD_CALL and msg.get_member() == "Notify":
-        body = msg.get_body()
-        if body is not None and body.get_child_value(0).get_string() == APP:
-            if len(pending) > 100:
-                pending.clear()
+        app = first_child(msg, "s")
+        if app is not None and app.get_string() == APP:
+            while len(pending) >= 100:
+                pending.pop(next(iter(pending)))
             pending[(msg.get_sender(), msg.get_serial())] = True
-    elif kind == Gio.DBusMessageType.METHOD_RETURN:
-        if pending.pop((msg.get_destination(), msg.get_reply_serial()), None):
-            GLib.idle_add(schedule, msg.get_body().get_child_value(0).get_uint32())
-    return None  # a monitor must never answer
+    elif (
+        kind == Gio.DBusMessageType.METHOD_RETURN
+        and pending.pop((msg.get_destination(), msg.get_reply_serial()), None)
+    ):
+        nid = first_child(msg, "u")
+        if nid is not None:
+            GLib.idle_add(schedule, nid.get_uint32())
+    elif (
+        kind == Gio.DBusMessageType.SIGNAL
+        and msg.get_member() == "NotificationClosed"
+        and msg.get_interface() == NAME
+    ):
+        nid = first_child(msg, "u")
+        if nid is not None:
+            GLib.idle_add(cancel, nid.get_uint32())
+    return None  # noqa: RET501, PLR1711  -- a monitor must never answer
 
 
 monitor.connect("closed", lambda *_: loop.quit())
 rules = [
-    f"type='method_call',interface='{NAME}',member='Notify',arg0='{APP}'",
+    f"type='method_call',interface='{NAME}',path='{PATH}',member='Notify',arg0='{APP}'",
     f"type='method_return',sender='{NAME}'",
+    f"type='signal',interface='{NAME}',path='{PATH}',member='NotificationClosed'",
 ]
 monitor.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
                   "org.freedesktop.DBus.Monitoring", "BecomeMonitor",

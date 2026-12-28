@@ -30,7 +30,11 @@ def on_call(conn, sender, path, iface, method, params, invocation):
         print(f"NOTIFY {nid} {now_ms()} {app}", flush=True)
         invocation.return_value(GLib.Variant("(u)", (nid,)))
     else:
-        print(f"CLOSE {params[0]} {now_ms()}", flush=True)
+        nid = params[0]
+        print(f"CLOSE {nid} {now_ms()}", flush=True)
+        conn.emit_signal(None, "/org/freedesktop/Notifications",
+                         "org.freedesktop.Notifications", "NotificationClosed",
+                         GLib.Variant("(uu)", (nid, 3)))
         invocation.return_value(None)
 
 

@@ -137,8 +137,6 @@ The easiest download method is the ZIP file. You do not need Git.
 
 ### 1. Download and open the project folder
 
-> **Repository access:** This repository is currently private. Only GitHub accounts with access can download the ZIP or clone it. To share the project with others, invite them or change the repository visibility to public in GitHub Settings.
-
 1. On the GitHub repository page, select **Code → Download ZIP**.
 2. Extract the ZIP file.
 3. Open the extracted **fdm-flatpak-integration-main** folder. GitHub includes the branch name in the ZIP folder; for the `main` branch, the folder is normally named `fdm-flatpak-integration-main`.
@@ -226,9 +224,9 @@ The desktop entry uses `NoDisplay=true`, so some default-application settings pa
 xdg-mime default fdm-add.desktop x-scheme-handler/fdm-add
 ~~~
 
-The installer does not set this default automatically. This helper accepts HTTP, HTTPS, and FTP links with a host, and magnet links of the form `magnet:?…`; scheme names are matched case-insensitively. It rejects other schemes, links without a host, and links containing whitespace or control characters.
+The installer does not set this default automatically. This helper accepts HTTP, HTTPS, and FTP links with a non-empty host (including IPv6 literals and userinfo), and magnet links of the form `magnet:?…`; both the `fdm-add:` prefix and scheme names are matched case-insensitively. It rejects missing or extra arguments, other schemes, malformed links without a host, and links containing whitespace or control characters.
 
-The helper launches the stable FDM Flatpak branch for your system's default architecture. In a Wayland session (when `WAYLAND_DISPLAY` is set) it sets **QT_QPA_PLATFORM=wayland**; otherwise Qt chooses the display backend itself. Only Wayland on x86_64 has been verified.
+The helper launches the stable FDM Flatpak branch for your system's default architecture. In a Wayland session (when `WAYLAND_DISPLAY` is set and `QT_QPA_PLATFORM` is unset) it sets **QT_QPA_PLATFORM=wayland**; otherwise Qt chooses the display backend itself (or keeps your `QT_QPA_PLATFORM`). Only Wayland on x86_64 has been verified.
 
 ### Optional: shorter FDM notifications
 
@@ -326,7 +324,7 @@ The reference Bazzite setup was tested on **25 November 2026**:
 
 **POST warning:** POST interception is unreliable in the tested FDM extension/FDM combination and may send the same request more than once. Do not use interception for requests with side effects or where a submission must happen only once. Exclude affected sites with the extension's **“Don't catch downloads from this site”** option and let Firefox handle those downloads. Raw JSON and multipart POST bodies have not been verified. See [POST limitations](docs/runtime-verification.md#post-limitations).
 
-These results apply only to the listed versions and tested environment. The automated repository tests cover installer behaviour; they do not exercise FDM's proprietary extension or download engine.
+These results apply only to the listed versions and tested environment. The automated repository tests cover the installer, the doctor script, and the notification watcher; they do not exercise FDM's proprietary extension or download engine.
 
 ### Run the automated tests
 

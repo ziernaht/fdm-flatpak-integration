@@ -86,10 +86,25 @@ if [ "$elapsed" -lt 900 ] || [ "$elapsed" -gt 2500 ]; then
   exit 1
 fi
 
-# An invalid delay falls back to the default and is reported.
-FDM_NOTIFY_CLOSE_DELAY_MS=abc "$python" "$root/notification-watcher/fdm-notify-close" > "$tmp/invalid.log" 2>&1 &
-pids="$pids $!"
-wait_for "$tmp/invalid.log" 'closing after 5000 ms'
-grep -F "ignoring invalid FDM_NOTIFY_CLOSE_DELAY_MS='abc'" "$tmp/invalid.log" >/dev/null
+# Concurrent FDM notifications are both closed, and an early CloseNotification
+# (emitting NotificationClosed) cancels the watcher's timer so it is not sent twice.
+notify 'Free Download Manager' 0   # id 3: closed manually before the delay
+notify 'Free Download Manager' 0   # id 4: closed by the watcher
+notify 'Free Download Manager' 0   # id 5: closed by the watcher
+gdbus call --session --dest org.freedesktop.Notifications \
+  --object-path /org/freedesktop/Notifications \
+  --method org.freedesktop.Notifications.CloseNotification 3 >/dev/null
+wait_for "$tmp/server.log" '^CLOSE 4 '
+wait_for "$tmp/server.log" '^CLOSE 5 '
+sleep 0.5
+test "$(grep -c '^CLOSE 3 ' "$tmp/server.log")" -eq 1
+
+# Invalid and out-of-range delays fall back to the default and are reported.
+for bad_delay in abc 50 999999; do
+  FDM_NOTIFY_CLOSE_DELAY_MS="$bad_delay" "$python" "$root/notification-watcher/fdm-notify-close" > "$tmp/invalid-$bad_delay.log" 2>&1 &
+  pids="$pids $!"
+  wait_for "$tmp/invalid-$bad_delay.log" 'closing after 5000 ms'
+  grep -F "ignoring invalid FDM_NOTIFY_CLOSE_DELAY_MS='$bad_delay'" "$tmp/invalid-$bad_delay.log" >/dev/null
+done
 
 echo 'All notification watcher tests passed.'
